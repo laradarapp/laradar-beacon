@@ -36,7 +36,8 @@
             "@php vendor/bin/pint",
             "@php vendor/bin/phpstan analyse",
             "@php vendor/bin/pest"
-        ]
+        ],
+        "test:two-users": "bash tests/two-users.sh"
     },
     "config": {
         "allow-plugins": {
