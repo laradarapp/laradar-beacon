@@ -6,6 +6,7 @@
     "license": "MIT",
     "require": {
         "php": "^8.3",
+        "php-64bit": "^8.3",
         "laravel/framework": "^13.0"
     },
     "require-dev": {
