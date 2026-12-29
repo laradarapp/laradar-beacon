@@ -8,6 +8,7 @@ use Ramsey\Uuid\Uuid;
 use RuntimeException;
 
 use function dirname;
+use function function_exists;
 
 /**
  * Writes chunks to the spool described in tests/Formats/README.md.
@@ -63,7 +64,8 @@ final readonly class SpoolWriter
      */
     private function refuseWhenFull(): void
     {
-        $free = @disk_free_space($this->path);
+        // Some hosts disable the function, which removes it.
+        $free = function_exists('disk_free_space') ? @disk_free_space($this->path) : false;
 
         if ($free !== false && $free < $this->minFreeBytes) {
             throw new RuntimeException("Recording stopped: the disk of {$this->path} has less than {$this->minFreeBytes} bytes free.");

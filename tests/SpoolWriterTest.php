@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Facades\Process;
 use Laradar\Beacon\SpoolUsage;
 use Laradar\Beacon\SpoolWriter;
 use Laradar\Beacon\Tests\ShortWriteStream;
@@ -190,6 +191,18 @@ it('never measures the spool while writing', function (): void {
 
     expect(filemtime("{$spool}/usage"))->toBe($checkedAt)
         ->and(file_get_contents("{$spool}/usage"))->toBe("ok\n");
+});
+
+it('writes when the host has disabled the function that reads free space', function (): void {
+    $spool = "{$this->directory}/spool";
+
+    $result = Process::run([
+        PHP_BINARY, '-d', 'disable_functions=disk_free_space', __DIR__.'/two-users.php', 'write', $spool, '022', '1',
+    ]);
+
+    expect($result->output().$result->errorOutput())->toBe('')
+        ->and($result->exitCode())->toBe(0)
+        ->and(glob("{$spool}/ready/*"))->toHaveCount(1);
 });
 
 it('keeps to the limit when batches cannot be read', function (): void {
