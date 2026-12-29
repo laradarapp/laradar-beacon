@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Request;
 use Illuminate\Routing\CompiledRouteCollection;
 use Illuminate\Support\Carbon;
@@ -172,6 +173,52 @@ it('leaves the response alone when writing a chunk throws', function (): void {
     $this->get('/hello')->assertOk()->assertSee('hello');
 
     expect(glob("{$this->directory}/spool/tmp/*"))->toBe([]);
+});
+
+it('measures the spool only after the response', function (bool $measuredBefore): void {
+    $usage = "{$this->directory}/spool/usage";
+
+    if ($measuredBefore) {
+        spoolWriter("{$this->directory}/spool")->measure();
+        ageUsage("{$this->directory}/spool");
+    }
+
+    $checkedAt = $measuredBefore ? filemtime($usage) : false;
+    Route::get('/hello', fn () => 'hello');
+    $kernel = $this->app->make(Kernel::class);
+    $request = Request::create('/hello');
+
+    $response = $kernel->handle($request);
+    clearstatcache();
+
+    expect($response->getContent())->toBe('hello')
+        ->and(@filemtime($usage))->toBe($checkedAt);
+
+    $kernel->terminate($request, $response);
+    clearstatcache();
+
+    expect(filemtime($usage))->toBeGreaterThan(time() - 30)
+        ->and(records($this->directory))->toHaveCount(1);
+})->with(['first request' => false, 'later request' => true]);
+
+it('records nothing at a limit, and answers normally', function (string $setting): void {
+    config(["laradar-beacon.{$setting}" => 0]);
+    Route::get('/hello', fn () => 'hello');
+
+    $this->get('/hello')->assertOk()->assertSee('hello');
+
+    expect(glob("{$this->directory}/spool/ready/*"))->toBe([])
+        ->and("{$this->directory}/spool/usage")->toBeFile();
+})->with(['max_files', 'max_bytes']);
+
+it('still records when the spool cannot be measured', function (): void {
+    mkdir("{$this->directory}/spool");
+    touch("{$this->directory}/spool/batches");
+    Route::get('/hello', fn () => 'hello');
+
+    $this->get('/hello')->assertOk();
+
+    expect(records($this->directory))->toHaveCount(1);
 });
 
 /**

@@ -23,7 +23,13 @@ final class ShortWriteStream
 
     public function stream_open(string $path, string $mode): bool
     {
-        $this->handle = fopen(self::real($path), $mode);
+        $handle = @fopen(self::real($path), $mode);
+
+        if ($handle === false) {
+            return false;
+        }
+
+        $this->handle = $handle;
 
         return true;
     }

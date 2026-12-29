@@ -42,10 +42,16 @@ final class RequestRecorder
     }
 
     /**
-     * Write the record, once the response has been sent.
+     * Measure the spool and write the record, once the response has been sent.
      */
     public function requestTerminated(Carbon $startedAt, Request $request, Response $response): void
     {
+        try {
+            $this->spool->measure();
+        } catch (Throwable) {
+            // Never the host application's problem, and no reason to lose the record.
+        }
+
         try {
             if ($this->respondedAt instanceof Carbon) {
                 $this->spool->write($this->record($startedAt, $this->respondedAt, $request, $response)->toLine());

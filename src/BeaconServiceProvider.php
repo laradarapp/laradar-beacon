@@ -38,12 +38,24 @@ final class BeaconServiceProvider extends ServiceProvider
             return;
         }
 
-        $recorder = new RequestRecorder(new SpoolWriter(config('laradar-beacon.spool')), $this->app->make('router'));
+        $recorder = new RequestRecorder($this->spoolWriter(), $this->app->make('router'));
 
         $this->app->make('events')->listen(RequestHandled::class, $recorder->responseReady(...));
 
         // Handlers run when a request took longer than the threshold, and every request must count,
         // even one during which the system clock was set back.
         $kernel->whenRequestLifecycleIsLongerThan(-INF, $recorder->requestTerminated(...));
+    }
+
+    private function spoolWriter(): SpoolWriter
+    {
+        $path = config('laradar-beacon.spool');
+
+        // A configuration cached before the package was updated lacks the newer keys.
+        return new SpoolWriter($path, new SpoolUsage(
+            $path,
+            config('laradar-beacon.max_files', SpoolUsage::DEFAULT_MAX_FILES),
+            config('laradar-beacon.max_bytes', SpoolUsage::DEFAULT_MAX_BYTES),
+        ));
     }
 }

@@ -24,11 +24,38 @@ it('is enabled by exactly true', function (mixed $value): void {
     expect(Event::hasListeners(RequestHandled::class))->toBeFalse();
 })->with([null, false, 1, '1', 'yes']);
 
-it('has two settings, off by default and in the storage directory', function (): void {
+it('has four settings, off by default and in the storage directory', function (): void {
     expect(require __DIR__.'/../config/laradar-beacon.php')->toBe([
         'enabled' => false,
         'spool' => storage_path('laradar'),
+        'max_files' => 250_000,
+        'max_bytes' => 5_368_709_120,
     ]);
+});
+
+it('takes the spool limits from the environment', function (): void {
+    putenv('LARADAR_SPOOL_MAX_FILES=5');
+    putenv('LARADAR_SPOOL_MAX_BYTES=1000000');
+
+    try {
+        expect(require __DIR__.'/../config/laradar-beacon.php')
+            ->toMatchArray(['max_files' => 5, 'max_bytes' => 1_000_000]);
+    } finally {
+        putenv('LARADAR_SPOOL_MAX_FILES');
+        putenv('LARADAR_SPOOL_MAX_BYTES');
+    }
+});
+
+it('records with a configuration cached before the limits existed', function (): void {
+    $this->app->instance('config_loaded_from_cache', true);
+    config(['laradar-beacon' => ['enabled' => true, 'spool' => "{$this->directory}/spool"]]);
+    $this->enableBeacon();
+    Route::get('/hello', fn () => 'hello');
+
+    $this->get('/hello')->assertOk();
+
+    expect(config('laradar-beacon'))->not->toHaveKeys(['max_files', 'max_bytes'])
+        ->and(glob("{$this->directory}/spool/ready/*"))->toHaveCount(1);
 });
 
 it('is enabled by LARADAR_ENABLED=true', function (): void {

@@ -8,7 +8,6 @@ use Ramsey\Uuid\Uuid;
 use RuntimeException;
 
 use function dirname;
-use function strlen;
 
 /**
  * Writes chunks to the spool described in tests/Formats/README.md.
@@ -23,31 +22,61 @@ final readonly class SpoolWriter
      */
     private const int DIRECTORY_MODE = 0o2775;
 
-    /**
-     * The watcher is another user, and must be able to read every chunk whatever the application's umask.
-     */
-    private const int FILE_MODE = 0o640;
+    private const int MIN_FREE_BYTES = 1024 ** 3;
 
-    public function __construct(private string $path) {}
+    public function __construct(
+        private string $path,
+        private SpoolUsage $usage,
+        private int $minFreeBytes = self::MIN_FREE_BYTES,
+    ) {}
+
+    /**
+     * Check the size of the spool, at most once a minute. Only call this after the response has been sent.
+     */
+    public function measure(): void
+    {
+        $this->prepare();
+
+        $this->usage->measure();
+    }
 
     /**
      * Store lines as one new chunk, which is complete as soon as it appears in ready/.
+     *
+     * This may run before the response has been sent, so it relies on the last measurement.
      */
     public function write(string $lines): void
     {
         $this->prepare();
 
+        $this->refuseWhenFull();
+
         $name = Uuid::uuid7()->toString().'.ndjson';
-        $temporary = "{$this->path}/tmp/{$name}";
 
-        $stored = @file_put_contents($temporary, $lines) === strlen($lines)
-            && @chmod($temporary, self::FILE_MODE)
-            && @rename($temporary, "{$this->path}/ready/{$name}");
-
-        if (! $stored) {
-            @unlink($temporary);
-
+        if (! SpoolFile::store("{$this->path}/tmp/{$name}", "{$this->path}/ready/{$name}", $lines)) {
             throw new RuntimeException("Could not write a chunk to {$this->path}.");
+        }
+    }
+
+    /**
+     * Free space that cannot be read does not stop recording. The other two limits still apply then.
+     */
+    private function refuseWhenFull(): void
+    {
+        $free = @disk_free_space($this->path);
+
+        if ($free !== false && $free < $this->minFreeBytes) {
+            throw new RuntimeException("Recording stopped: the disk of {$this->path} has less than {$this->minFreeBytes} bytes free.");
+        }
+
+        $limit = match ($this->usage->reached()) {
+            SpoolUsage::FILES => "{$this->usage->maxFiles} files (LARADAR_SPOOL_MAX_FILES)",
+            SpoolUsage::BYTES => "{$this->usage->maxBytes} bytes (LARADAR_SPOOL_MAX_BYTES)",
+            null => null,
+        };
+
+        if ($limit !== null) {
+            throw new RuntimeException("Recording stopped: {$this->path} has reached its limit of {$limit}.");
         }
     }
 

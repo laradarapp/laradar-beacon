@@ -2,13 +2,14 @@
 
 declare(strict_types=1);
 
+use Laradar\Beacon\SpoolUsage;
 use Laradar\Beacon\SpoolWriter;
 use Laradar\Beacon\Tests\ShortWriteStream;
 
 it('writes the lines unchanged to one chunk in ready', function (): void {
     $lines = formatFixture('chunk-requests.ndjson');
 
-    (new SpoolWriter("{$this->directory}/spool"))->write($lines);
+    spoolWriter("{$this->directory}/spool")->write($lines);
 
     $chunks = glob("{$this->directory}/spool/ready/*");
 
@@ -18,7 +19,7 @@ it('writes the lines unchanged to one chunk in ready', function (): void {
 });
 
 it('names every chunk with a new uuid version 7', function (): void {
-    $writer = new SpoolWriter("{$this->directory}/spool");
+    $writer = spoolWriter("{$this->directory}/spool");
 
     $writer->write("{}\n");
     $writer->write("{}\n");
@@ -30,7 +31,7 @@ it('names every chunk with a new uuid version 7', function (): void {
 });
 
 it('keeps the spool out of git', function (): void {
-    (new SpoolWriter("{$this->directory}/spool"))->write("{}\n");
+    spoolWriter("{$this->directory}/spool")->write("{}\n");
 
     expect(trim(file_get_contents("{$this->directory}/spool/.gitignore")))->toBe('*');
 });
@@ -39,7 +40,7 @@ it('makes every directory group-writable and setgid whatever the umask', functio
     $umask = umask(0o022);
 
     try {
-        (new SpoolWriter("{$this->directory}/spool"))->write("{}\n");
+        spoolWriter("{$this->directory}/spool")->write("{}\n");
     } finally {
         umask($umask);
     }
@@ -53,7 +54,7 @@ it('makes every chunk readable by the group whatever the umask', function (int $
     $previous = umask($umask);
 
     try {
-        (new SpoolWriter("{$this->directory}/spool"))->write("{}\n");
+        spoolWriter("{$this->directory}/spool")->write("{}\n");
     } finally {
         umask($previous);
     }
@@ -68,7 +69,7 @@ it('leaves nothing behind when the mode of a chunk cannot be set', function (): 
 
     try {
         // Short enough to be stored whole, but the stream does not support chmod().
-        $write = fn () => (new SpoolWriter(ShortWriteStream::SCHEME."://{$this->directory}"))->write("{}\n");
+        $write = fn () => spoolWriter(ShortWriteStream::SCHEME."://{$this->directory}")->write("{}\n");
 
         expect($write)->toThrow(RuntimeException::class, 'Could not write a chunk');
     } finally {
@@ -85,7 +86,7 @@ it('leaves nothing behind after a short write', function (): void {
     stream_wrapper_register(ShortWriteStream::SCHEME, ShortWriteStream::class);
 
     try {
-        $write = fn () => (new SpoolWriter(ShortWriteStream::SCHEME."://{$this->directory}"))
+        $write = fn () => spoolWriter(ShortWriteStream::SCHEME."://{$this->directory}")
             ->write(formatFixture('chunk-requests.ndjson'));
 
         expect($write)->toThrow(RuntimeException::class, 'Could not write a chunk');
@@ -102,7 +103,7 @@ it('leaves nothing behind when the chunk cannot be moved to ready', function ():
     touch("{$this->directory}/spool/ready");
     mkdir("{$this->directory}/spool/tmp");
 
-    expect(fn () => (new SpoolWriter("{$this->directory}/spool"))->write("{}\n"))
+    expect(fn () => spoolWriter("{$this->directory}/spool")->write("{}\n"))
         ->toThrow(RuntimeException::class);
 
     expect(glob("{$this->directory}/spool/tmp/*"))->toBe([]);
@@ -111,6 +112,82 @@ it('leaves nothing behind when the chunk cannot be moved to ready', function ():
 it('throws when the spool cannot be created', function (): void {
     touch("{$this->directory}/spool");
 
-    expect(fn () => (new SpoolWriter("{$this->directory}/spool"))->write("{}\n"))
+    expect(fn () => spoolWriter("{$this->directory}/spool")->write("{}\n"))
         ->toThrow(RuntimeException::class, 'Could not create spool');
+});
+
+it('stops at the file limit and resumes when there is room', function (): void {
+    $spool = "{$this->directory}/spool";
+    $writer = spoolWriter($spool, maxFiles: 3);
+
+    foreach (range(1, 3) as $ignored) {
+        $writer->write("{}\n");
+    }
+
+    $writer->measure();
+
+    expect(fn () => $writer->write("{}\n"))->toThrow(RuntimeException::class, 'limit of 3 files (LARADAR_SPOOL_MAX_FILES)')
+        ->and(glob("{$spool}/ready/*"))->toHaveCount(3)
+        ->and(glob("{$spool}/tmp/*"))->toBe([]);
+
+    unlink(glob("{$spool}/ready/*")[0]);
+    ageUsage($spool);
+    $writer->measure();
+    $writer->write("{}\n");
+
+    expect(glob("{$spool}/ready/*"))->toHaveCount(3);
+});
+
+it('stops at the size limit and resumes when there is room', function (): void {
+    $spool = "{$this->directory}/spool";
+    $writer = spoolWriter($spool, maxBytes: 6);
+
+    $writer->write("{}\n");
+    $writer->write("{}\n");
+    $writer->measure();
+
+    expect(fn () => $writer->write("{}\n"))->toThrow(RuntimeException::class, 'limit of 6 bytes (LARADAR_SPOOL_MAX_BYTES)')
+        ->and(glob("{$spool}/ready/*"))->toHaveCount(2)
+        ->and(glob("{$spool}/tmp/*"))->toBe([]);
+
+    unlink(glob("{$spool}/ready/*")[0]);
+    ageUsage($spool);
+    $writer->measure();
+    $writer->write("{}\n");
+
+    expect(glob("{$spool}/ready/*"))->toHaveCount(2);
+});
+
+it('stops while the disk has too little free space', function (): void {
+    $spool = "{$this->directory}/spool";
+    $usage = new SpoolUsage($spool, SpoolUsage::DEFAULT_MAX_FILES, SpoolUsage::DEFAULT_MAX_BYTES);
+
+    spoolWriter($spool)->write("{}\n");
+
+    expect(fn () => (new SpoolWriter($spool, $usage, PHP_INT_MAX))->write("{}\n"))
+        ->toThrow(RuntimeException::class, 'bytes free')
+        ->and(glob("{$spool}/ready/*"))->toHaveCount(1)
+        ->and(glob("{$spool}/tmp/*"))->toBe([]);
+
+    (new SpoolWriter($spool, $usage, 0))->write("{}\n");
+
+    expect(glob("{$spool}/ready/*"))->toHaveCount(2);
+});
+
+it('never measures the spool while writing', function (): void {
+    $spool = "{$this->directory}/spool";
+    $writer = spoolWriter($spool, maxFiles: 1);
+
+    $writer->write("{}\n");
+
+    expect("{$spool}/usage")->not->toBeFile();
+
+    file_put_contents("{$spool}/usage", "ok\n");
+    ageUsage($spool);
+    $checkedAt = filemtime("{$spool}/usage");
+    $writer->write("{}\n");
+    clearstatcache();
+
+    expect(filemtime("{$spool}/usage"))->toBe($checkedAt)
+        ->and(file_get_contents("{$spool}/usage"))->toBe("ok\n");
 });
