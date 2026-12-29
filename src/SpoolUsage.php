@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Laradar\Beacon;
 
-use Illuminate\Support\Carbon;
 use Ramsey\Uuid\Uuid;
 use RuntimeException;
 
@@ -38,7 +37,15 @@ final class SpoolUsage
 
     private const int SAMPLE_EVERY = 32;
 
-    private ?int $claimFailedAt = null;
+    /**
+     * When this process last failed to share a result through the usage file.
+     */
+    private ?int $failedAt = null;
+
+    /**
+     * What this process counted itself, for when it could not share it.
+     */
+    private ?string $unshared = null;
 
     public function __construct(
         private readonly string $path,
@@ -53,7 +60,7 @@ final class SpoolUsage
      */
     public function reached(): ?string
     {
-        $word = trim((string) @file_get_contents("{$this->path}/usage"));
+        $word = $this->unshared ?? trim((string) @file_get_contents("{$this->path}/usage"));
 
         return in_array($word, [self::FILES, self::BYTES], true) ? $word : null;
     }
@@ -64,50 +71,93 @@ final class SpoolUsage
      */
     public function measure(): void
     {
-        if ($this->isRecent($this->checkedAt()) || $this->isRecent($this->claimFailedAt)) {
+        if ($this->isRecent($this->failedAt)) {
             return;
         }
 
-        // The claim stops other processes from counting too. It repeats the previous result, or they
-        // would resume writing to a full spool in the meantime.
-        if (! $this->store($this->reached() ?? self::OK)) {
-            $this->claimFailedAt = $this->now();
+        $this->unshared = null;
 
-            throw new RuntimeException("Could not replace the usage file in {$this->path}.");
+        if ($this->isRecent($this->checkedAt())) {
+            return;
         }
 
-        if (! $this->store($this->count())) {
+        $temporary = $this->temporaryFile();
+
+        // The claim stops other processes from counting too. It repeats the previous result, or they
+        // would resume writing to a full spool in the meantime.
+        if (! $this->create($temporary, $this->reached() ?? self::OK)) {
+            $this->failedAt = time();
+
+            // Chunks go through tmp/ as well, so none can be written now and there is no need to count.
+            throw new RuntimeException("Could not write to {$this->path}/tmp.");
+        }
+
+        $shared = SpoolFile::move($temporary, "{$this->path}/usage");
+        [$result, $unreadable] = $this->count();
+        $temporary = $this->temporaryFile();
+        $shared = $shared
+            && $this->create($temporary, $result)
+            && SpoolFile::move($temporary, "{$this->path}/usage");
+
+        if (! $shared) {
+            $this->failedAt = time();
+            $this->unshared = $result;
+        }
+
+        if ($unreadable !== []) {
+            throw new RuntimeException('Could not read '.implode(' or ', $unreadable).', so the spool may pass its limits.');
+        }
+
+        if (! $shared) {
             throw new RuntimeException("Could not replace the usage file in {$this->path}.");
         }
     }
 
-    private function count(): string
+    /**
+     * The result, and the directories that could not be read. Without those it is a lower bound.
+     *
+     * @return array{string, list<string>}
+     */
+    private function count(): array
     {
-        [$batches, $batchBytes] = $this->countDirectory("{$this->path}/batches", PHP_INT_MAX);
-        [$chunks, $chunkBytes] = $this->countDirectory("{$this->path}/ready", self::SIZED_FILES);
+        $files = 0;
+        $bytes = 0;
+        $unreadable = [];
 
-        return match (true) {
-            $batches + $chunks >= $this->maxFiles => self::FILES,
-            $batchBytes + $chunkBytes >= $this->maxBytes => self::BYTES,
+        foreach (['batches' => PHP_INT_MAX, 'ready' => self::SIZED_FILES] as $name => $sized) {
+            $counted = $this->countDirectory("{$this->path}/{$name}", $sized);
+
+            if ($counted === null) {
+                $unreadable[] = "{$this->path}/{$name}";
+
+                continue;
+            }
+
+            $files += $counted[0];
+            $bytes += $counted[1];
+        }
+
+        return [match (true) {
+            $files >= $this->maxFiles => self::FILES,
+            $bytes >= $this->maxBytes => self::BYTES,
             default => self::OK,
-        };
+        }, $unreadable];
     }
 
     /**
      * The number of files in a directory and their total size, estimated beyond the first $sized files.
+     * Null when the directory exists but cannot be read.
      *
-     * @return array{int, int}
+     * @return array{int, int}|null
      */
-    private function countDirectory(string $directory, int $sized): array
+    private function countDirectory(string $directory, int $sized): ?array
     {
         $handle = @opendir($directory);
 
         if ($handle === false) {
             clearstatcache(true, $directory);
 
-            return file_exists($directory)
-                ? throw new RuntimeException("Could not read {$directory}.")
-                : [0, 0];
+            return file_exists($directory) ? null : [0, 0];
         }
 
         $files = 0;
@@ -133,11 +183,24 @@ final class SpoolUsage
         return [$files, $bytes];
     }
 
-    private function store(string $word): bool
+    private function temporaryFile(): string
     {
-        $temporary = "{$this->path}/tmp/".Uuid::uuid7()->toString().'.usage';
+        return "{$this->path}/tmp/".Uuid::uuid7()->toString().'.usage';
+    }
 
-        return SpoolFile::store($temporary, "{$this->path}/usage", "{$word}\n");
+    /**
+     * Write a usage file under tmp/, dated by this host. A file server's clock may differ, and then
+     * every request would find the result out of date.
+     */
+    private function create(string $temporary, string $word): bool
+    {
+        if (! SpoolFile::create($temporary, "{$word}\n")) {
+            return false;
+        }
+
+        @touch($temporary, time());
+
+        return true;
     }
 
     private function checkedAt(): ?int
@@ -148,17 +211,11 @@ final class SpoolUsage
     }
 
     /**
-     * A time in the future is not recent, or a clock that was set back would switch the limits off.
+     * Hosts that share a spool may disagree by a few seconds. A time further in the future is not
+     * recent, or a clock that was set back would switch the limits off.
      */
     private function isRecent(?int $time): bool
     {
-        $age = $time === null ? null : $this->now() - $time;
-
-        return $age !== null && $age >= 0 && $age < self::SECONDS_BETWEEN_CHECKS;
-    }
-
-    private function now(): int
-    {
-        return Carbon::now()->getTimestamp();
+        return $time !== null && abs(time() - $time) < self::SECONDS_BETWEEN_CHECKS;
     }
 }

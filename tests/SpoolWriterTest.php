@@ -191,3 +191,18 @@ it('never measures the spool while writing', function (): void {
     expect(filemtime("{$spool}/usage"))->toBe($checkedAt)
         ->and(file_get_contents("{$spool}/usage"))->toBe("ok\n");
 });
+
+it('keeps to the limit when batches cannot be read', function (): void {
+    $spool = "{$this->directory}/spool";
+    $writer = spoolWriter($spool, maxFiles: 3);
+
+    foreach (range(1, 3) as $ignored) {
+        $writer->write("{}\n");
+    }
+
+    touch("{$spool}/batches");
+
+    expect(fn () => $writer->measure())->toThrow(RuntimeException::class, 'Could not read')
+        ->and(fn () => $writer->write("{}\n"))->toThrow(RuntimeException::class, 'limit of 3 files')
+        ->and(glob("{$spool}/ready/*"))->toHaveCount(3);
+});

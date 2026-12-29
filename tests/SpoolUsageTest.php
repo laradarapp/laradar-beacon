@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Support\Carbon;
 use Laradar\Beacon\SpoolUsage;
+use Laradar\Beacon\Tests\Fakes;
 
 beforeEach(function (): void {
     $this->spool = "{$this->directory}/spool";
@@ -54,11 +55,10 @@ it('reads anything but a limit as no limit', function (?string $content): void {
 })->with(['missing' => null, 'empty' => '', 'ok' => "ok\n", 'unknown' => "inodes\n"]);
 
 it('measures again after a minute', function (int $age, bool $measured): void {
-    $now = Carbon::createFromTimestampUTC(1798539300);
-    Carbon::setTestNow($now);
+    Fakes::$time = 1798539300;
     fillSpool("{$this->spool}/ready", files: 1, bytes: 1);
     file_put_contents("{$this->spool}/usage", "ok\n");
-    touch("{$this->spool}/usage", $now->getTimestamp() - $age);
+    touch("{$this->spool}/usage", Fakes::$time - $age);
 
     $usage = new SpoolUsage($this->spool, maxFiles: 1, maxBytes: PHP_INT_MAX);
     $usage->measure();
@@ -68,7 +68,8 @@ it('measures again after a minute', function (int $age, bool $measured): void {
     'just now' => [0, false],
     '59 seconds' => [59, false],
     '60 seconds' => [60, true],
-    'in the future' => [-3600, true],
+    '59 seconds ahead' => [-59, false],
+    '60 seconds ahead' => [-60, true],
 ]);
 
 it('writes the result for the group to read and leaves nothing in tmp', function (): void {
@@ -87,36 +88,137 @@ it('writes the result for the group to read and leaves nothing in tmp', function
 it('repeats the previous result while it counts', function (string $previous): void {
     file_put_contents("{$this->spool}/usage", "{$previous}\n");
     ageUsage($this->spool);
+    $claims = [];
+    Fakes::$listing = function () use (&$claims): void {
+        clearstatcache();
+        $claims[] = [file_get_contents("{$this->spool}/usage"), filemtime("{$this->spool}/usage") > time() - 30];
+    };
 
-    // The count fails, so what the claim wrote is still there.
-    rmdir("{$this->spool}/batches");
-    touch("{$this->spool}/batches");
+    (new SpoolUsage($this->spool, PHP_INT_MAX, PHP_INT_MAX))->measure();
 
-    expect(fn () => (new SpoolUsage($this->spool, PHP_INT_MAX, PHP_INT_MAX))->measure())
-        ->toThrow(RuntimeException::class, 'Could not read');
-
-    clearstatcache();
-
-    expect(file_get_contents("{$this->spool}/usage"))->toBe("{$previous}\n")
-        ->and(filemtime("{$this->spool}/usage"))->toBeGreaterThan(time() - 30)
-        ->and(glob("{$this->spool}/tmp/*"))->toBe([]);
+    expect($claims)->toBe([["{$previous}\n", true], ["{$previous}\n", true]])
+        ->and(file_get_contents("{$this->spool}/usage"))->toBe("ok\n");
 })->with(['ok', 'files', 'bytes']);
 
-it('does not try again for a minute when it cannot claim the check', function (): void {
-    $now = Carbon::createFromTimestampUTC(1798539300);
-    Carbon::setTestNow($now);
+it('counts once a minute whatever the clock of the file server', function (int $hostClock): void {
+    Fakes::$time = time() + $hostClock;
+    $counts = 0;
+    Fakes::$listing = function () use (&$counts): void {
+        $counts++;
+    };
+
+    foreach (range(1, 5) as $ignored) {
+        (new SpoolUsage($this->spool, PHP_INT_MAX, PHP_INT_MAX))->measure();
+    }
+
+    expect($counts)->toBe(2);
+})->with(['file server ahead' => -65, 'file server behind' => 65]);
+
+it('ignores a clock that the application has frozen', function (): void {
+    Carbon::setTestNow('2020-01-01 00:00:00');
+    fillSpool("{$this->spool}/ready", files: 1, bytes: 1);
+
+    expect(measured($this->spool, maxFiles: 2))->toBeNull();
+
+    fillSpool("{$this->spool}/batches", files: 1, bytes: 1);
+    $usage = new SpoolUsage($this->spool, 2, PHP_INT_MAX);
+    $usage->measure();
+
+    expect($usage->reached())->toBeNull();
+
+    ageUsage($this->spool);
+    $usage->measure();
+
+    expect($usage->reached())->toBe('files');
+});
+
+it('counts what it can when a directory cannot be read', function (string $unreadable, string $readable): void {
+    rmdir("{$this->spool}/{$unreadable}");
+    touch("{$this->spool}/{$unreadable}");
+    fillSpool("{$this->spool}/{$readable}", files: 3, bytes: 1);
+    $usage = new SpoolUsage($this->spool, 3, PHP_INT_MAX);
+
+    expect(fn () => $usage->measure())->toThrow(RuntimeException::class, "Could not read {$this->spool}/{$unreadable}")
+        ->and($usage->reached())->toBe('files')
+        ->and(file_get_contents("{$this->spool}/usage"))->toBe("files\n");
+})->with([['batches', 'ready'], ['ready', 'batches']]);
+
+it('relies on its own count when it cannot replace the usage file', function (string $stuck, int $files, ?string $reached): void {
+    fillSpool("{$this->spool}/ready", $files, bytes: 1);
+    file_put_contents("{$this->spool}/usage", "{$stuck}\n");
+    ageUsage($this->spool);
+    $usage = new SpoolUsage($this->spool, 3, PHP_INT_MAX);
+    chmod($this->spool, 0o555);
+
+    try {
+        expect(fn () => $usage->measure())->toThrow(RuntimeException::class, 'Could not replace the usage file')
+            ->and($usage->reached())->toBe($reached)
+            ->and(file_get_contents("{$this->spool}/usage"))->toBe("{$stuck}\n")
+            ->and(glob("{$this->spool}/tmp/*"))->toBe([]);
+
+        // The same process counts again only after a minute.
+        $usage->measure();
+        expect($usage->reached())->toBe($reached);
+
+        fillSpool("{$this->spool}/ready", 3, bytes: 1);
+        Fakes::$time = time() + 60;
+        expect(fn () => $usage->measure())->toThrow(RuntimeException::class)
+            ->and($usage->reached())->toBe('files');
+    } finally {
+        chmod($this->spool, 0o755);
+    }
+})->with([
+    'stuck at ok in a full spool' => ['ok', 3, 'files'],
+    'stuck at a limit in an empty spool' => ['files', 0, null],
+])->skip(fn (): bool => posix_getuid() === 0, 'Root may write to any directory.');
+
+it('relies on its own count when it cannot store the result after its claim', function (): void {
+    fillSpool("{$this->spool}/ready", files: 3, bytes: 1);
+    Fakes::$listing = fn () => @rmdir("{$this->spool}/tmp");
+    $usage = new SpoolUsage($this->spool, 3, PHP_INT_MAX);
+
+    expect(fn () => $usage->measure())->toThrow(RuntimeException::class, 'Could not replace the usage file')
+        ->and($usage->reached())->toBe('files')
+        ->and(file_get_contents("{$this->spool}/usage"))->toBe("ok\n");
+});
+
+it('trusts the usage file again once it can be replaced', function (): void {
+    mkdir("{$this->spool}/usage");
+    touch("{$this->spool}/usage", time() - 120);
+    fillSpool("{$this->spool}/ready", files: 1, bytes: 1);
+    $usage = new SpoolUsage($this->spool, 1, PHP_INT_MAX);
+
+    expect(fn () => $usage->measure())->toThrow(RuntimeException::class)
+        ->and($usage->reached())->toBe('files');
+
+    rmdir("{$this->spool}/usage");
+    unlink("{$this->spool}/ready/0");
+    Fakes::$time = time() + 60;
+    $usage->measure();
+
+    expect($usage->reached())->toBeNull()
+        ->and(file_get_contents("{$this->spool}/usage"))->toBe("ok\n");
+});
+
+it('neither counts nor tries again for a minute when nothing can be written', function (): void {
+    Fakes::$time = 1798539300;
+    $counts = 0;
+    Fakes::$listing = function () use (&$counts): void {
+        $counts++;
+    };
     $usage = new SpoolUsage($this->spool, PHP_INT_MAX, PHP_INT_MAX);
     rmdir("{$this->spool}/tmp");
 
-    expect(fn () => $usage->measure())->toThrow(RuntimeException::class, 'Could not replace the usage file');
+    expect(fn () => $usage->measure())->toThrow(RuntimeException::class, 'Could not write to')
+        ->and($counts)->toBe(0);
 
     mkdir("{$this->spool}/tmp");
-    Carbon::setTestNow($now->addSeconds(59));
+    Fakes::$time += 59;
     $usage->measure();
 
     expect("{$this->spool}/usage")->not->toBeFile();
 
-    Carbon::setTestNow($now->addSecond());
+    Fakes::$time++;
     $usage->measure();
 
     expect("{$this->spool}/usage")->toBeFile();
