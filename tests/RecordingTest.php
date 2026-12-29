@@ -1,0 +1,153 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Route;
+use Symfony\Component\Finder\Finder;
+
+beforeEach(function (): void {
+    $this->enableBeacon();
+});
+
+it('records exactly one request', function (string $method, string $uri, int $status, string $path): void {
+    Route::get('/items/{item}', fn () => 'item');
+    Route::post('/items', fn (Request $request) => $request->validate(['name' => 'required']));
+    Route::get('/broken', fn () => throw new LogicException('broken'));
+    Route::redirect('/old', '/items/1');
+
+    $this->json($method, $uri)->assertStatus($status);
+
+    $records = records($this->directory);
+
+    expect($records)->toHaveCount(1)
+        ->and($records[0])->toMatchArray([
+            'v' => 1,
+            'type' => 'request',
+            'method' => $method,
+            'domain' => '',
+            'path' => $path,
+            'status' => $status,
+        ]);
+})->with([
+    'success' => ['GET', '/items/7', 200, '/items/{item}'],
+    'validation failure' => ['POST', '/items', 422, '/items'],
+    'exception' => ['GET', '/broken', 500, '/broken'],
+    'redirect' => ['GET', '/old', 302, '/old'],
+    'no matching route' => ['GET', '/nowhere', 404, ''],
+]);
+
+it('records the fields and types of the format', function (): void {
+    Route::domain('{account}.example.com')->get('/', fn () => 'home');
+
+    $this->get('http://acme.example.com/')->assertOk();
+
+    $expected = json_decode(chunkLine(0), true);
+    $record = records($this->directory)[0];
+
+    expect(array_keys($record))->toBe(array_keys($expected))
+        ->and(array_map(gettype(...), $record))->toBe(array_map(gettype(...), $expected))
+        ->and($record['domain'])->toBe('{account}.example.com')
+        ->and($record['path'])->toBe('/')
+        ->and($record['trace_id'])->toBeUuid()
+        ->and($record['execution_id'])->toBeUuid()->not->toBe($record['trace_id']);
+});
+
+it('measures from the start until the response is ready', function (): void {
+    Carbon::setTestNow(Carbon::createFromTimestampUTC('1798539300.123456'));
+    Route::get('/slow', function (): string {
+        Carbon::setTestNow(Carbon::now()->addMicroseconds(48213));
+
+        return 'slow';
+    });
+    $this->app->terminating(fn () => Carbon::setTestNow(Carbon::now()->addSeconds(5)));
+
+    $this->get('/slow')->assertOk();
+
+    expect(records($this->directory)[0])->toMatchArray(['timestamp' => 1798539300123456, 'duration' => 48213]);
+});
+
+it('still records when the system clock is set back', function (): void {
+    Carbon::setTestNow('2026-12-29 12:00:00');
+    Route::get('/hello', function (): string {
+        Carbon::setTestNow('2026-12-29 11:00:00');
+
+        return 'hello';
+    });
+
+    $this->get('/hello')->assertOk();
+
+    expect(records($this->directory)[0]['duration'])->toBe(0);
+});
+
+it('records each of several requests handled by one process', function (): void {
+    Route::get('/first', fn () => 'first');
+    Route::get('/second', fn () => 'second');
+
+    $this->get('/first')->assertOk();
+    $this->get('/second')->assertOk();
+
+    $records = records($this->directory);
+
+    expect(array_column($records, 'path'))->toEqualCanonicalizing(['/first', '/second'])
+        ->and(array_unique(array_column($records, 'trace_id')))->toHaveCount(2);
+});
+
+it('never writes a value sent by the client', function (string $override): void {
+    Route::any('/reset/{token}', fn () => 'reset');
+
+    $this->withHeaders([
+        'X-Secret' => 'marker-header',
+        'Authorization' => 'Bearer marker-bearer',
+        'Cookie' => 'session=marker-cookie',
+        'User-Agent' => 'marker-agent',
+        'Host' => 'marker-host.test',
+        'X-HTTP-Method-Override' => $override,
+    ])->post('/reset/marker-parameter?query=marker-query', [
+        '_method' => $override,
+        'password' => 'marker-body',
+    ]);
+
+    $written = '';
+
+    foreach (Finder::create()->files()->ignoreDotFiles(false)->in("{$this->directory}/spool") as $file) {
+        $written .= $file->getFilename().$file->getContents();
+    }
+
+    expect(records($this->directory))->toHaveCount(1)
+        ->and($written)->toContain('"method":"POST"')
+        ->and(stripos($written, 'marker'))->toBeFalse();
+})->with(['letters' => 'MARKERMETHOD', 'not a method' => 'marker-method']);
+
+it('leaves the response alone when the spool is a file', function (): void {
+    touch("{$this->directory}/spool");
+    Route::get('/hello', fn () => 'hello');
+
+    $this->get('/hello')->assertOk()->assertSee('hello');
+});
+
+it('leaves the response alone when writing a chunk throws', function (): void {
+    mkdir("{$this->directory}/spool");
+    touch("{$this->directory}/spool/ready");
+    Route::get('/hello', fn () => 'hello');
+
+    $this->get('/hello')->assertOk()->assertSee('hello');
+
+    expect(glob("{$this->directory}/spool/tmp/*"))->toBe([]);
+});
+
+/**
+ * Every record in the spool.
+ *
+ * @return list<array<string, mixed>>
+ */
+function records(string $directory): array
+{
+    $lines = implode('', array_map(file_get_contents(...), glob("{$directory}/spool/ready/*.ndjson")));
+
+    return array_map(
+        fn (string $line): array => json_decode($line, true, flags: JSON_THROW_ON_ERROR),
+        explode("\n", rtrim($lines, "\n")),
+    );
+}

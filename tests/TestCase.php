@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Laradar\Beacon\Tests;
 
 use Illuminate\Filesystem\Filesystem;
+use Laradar\Beacon\BeaconServiceProvider;
 use Orchestra\Testbench\TestCase as Testbench;
 
 abstract class TestCase extends Testbench
@@ -27,5 +28,25 @@ abstract class TestCase extends Testbench
         parent::tearDown();
 
         (new Filesystem)->deleteDirectory($this->directory);
+    }
+
+    protected function getPackageProviders($app): array
+    {
+        return [BeaconServiceProvider::class];
+    }
+
+    protected function defineEnvironment($app): void
+    {
+        $app['config']->set('laradar-beacon.spool', "{$this->directory}/spool");
+    }
+
+    /**
+     * Boot the package again as an application that has turned it on would.
+     */
+    protected function enableBeacon(): void
+    {
+        config(['laradar-beacon.enabled' => true]);
+
+        $this->app->register(BeaconServiceProvider::class, force: true);
     }
 }

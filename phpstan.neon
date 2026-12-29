@@ -6,3 +6,5 @@ parameters:
     paths:
         - config
         - src
+    configDirectories:
+        - config

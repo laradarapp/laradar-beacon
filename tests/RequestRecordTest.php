@@ -33,8 +33,3 @@ it('writes an unmatched request exactly as the format specifies', function (): v
 
     expect($record->toLine())->toBe(chunkLine(2));
 });
-
-function chunkLine(int $index): string
-{
-    return explode("\n", formatFixture('chunk-requests.ndjson'))[$index]."\n";
-}

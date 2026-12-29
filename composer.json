@@ -24,6 +24,13 @@
             "Laradar\\Beacon\\Tests\\": "tests/"
         }
     },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "Laradar\\Beacon\\BeaconServiceProvider"
+            ]
+        }
+    },
     "scripts": {
         "pre-commit": [
             "@php vendor/bin/pint",
