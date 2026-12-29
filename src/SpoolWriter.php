@@ -23,6 +23,11 @@ final readonly class SpoolWriter
      */
     private const int DIRECTORY_MODE = 0o2775;
 
+    /**
+     * The watcher is another user, and must be able to read every chunk whatever the application's umask.
+     */
+    private const int FILE_MODE = 0o640;
+
     public function __construct(private string $path) {}
 
     /**
@@ -36,6 +41,7 @@ final readonly class SpoolWriter
         $temporary = "{$this->path}/tmp/{$name}";
 
         $stored = @file_put_contents($temporary, $lines) === strlen($lines)
+            && @chmod($temporary, self::FILE_MODE)
             && @rename($temporary, "{$this->path}/ready/{$name}");
 
         if (! $stored) {

@@ -49,6 +49,36 @@ it('makes every directory group-writable and setgid whatever the umask', functio
     }
 });
 
+it('makes every chunk readable by the group whatever the umask', function (int $umask): void {
+    $previous = umask($umask);
+
+    try {
+        (new SpoolWriter("{$this->directory}/spool"))->write("{}\n");
+    } finally {
+        umask($previous);
+    }
+
+    expect(fileperms(glob("{$this->directory}/spool/ready/*")[0]) & 0o7777)->toBe(0o640);
+})->with(['usual' => 0o022, 'strict' => 0o077]);
+
+it('leaves nothing behind when the mode of a chunk cannot be set', function (): void {
+    mkdir("{$this->directory}/tmp");
+    mkdir("{$this->directory}/ready");
+    stream_wrapper_register(ShortWriteStream::SCHEME, ShortWriteStream::class);
+
+    try {
+        // Short enough to be stored whole, but the stream does not support chmod().
+        $write = fn () => (new SpoolWriter(ShortWriteStream::SCHEME."://{$this->directory}"))->write("{}\n");
+
+        expect($write)->toThrow(RuntimeException::class, 'Could not write a chunk');
+    } finally {
+        stream_wrapper_unregister(ShortWriteStream::SCHEME);
+    }
+
+    expect(glob("{$this->directory}/tmp/*"))->toBe([])
+        ->and(glob("{$this->directory}/ready/*"))->toBe([]);
+});
+
 it('leaves nothing behind after a short write', function (): void {
     mkdir("{$this->directory}/tmp");
     mkdir("{$this->directory}/ready");
