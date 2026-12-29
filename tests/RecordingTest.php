@@ -6,7 +6,12 @@ use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Request;
 use Illuminate\Routing\CompiledRouteCollection;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
+use Laradar\Beacon\Tests\ShortWriteStream;
+use Monolog\Handler\AbstractProcessingHandler;
+use Monolog\Logger;
+use Monolog\LogRecord;
 use Symfony\Component\Finder\Finder;
 
 beforeEach(function (): void {
@@ -219,6 +224,79 @@ it('still records when the spool cannot be measured', function (): void {
     $this->get('/hello')->assertOk();
 
     expect(records($this->directory))->toHaveCount(1);
+});
+
+it('logs a broken spool once a minute, and answers normally', function (Closure $break, string $message): void {
+    $break($this->directory);
+    Route::get('/hello', fn () => 'hello');
+    Carbon::setTestNow('2026-12-29 12:00:10');
+
+    $this->get('/hello')->assertOk()->assertSee('hello');
+    $this->get('/hello')->assertOk()->assertSee('hello');
+
+    expect($this->logLines())->toHaveCount(1)
+        ->and($this->logLines()[0])->toContain('WARNING: Laradar could not record: ', $message);
+
+    Carbon::setTestNow('2026-12-29 12:01:10');
+    $this->get('/hello')->assertOk()->assertSee('hello');
+
+    expect($this->logLines())->toHaveCount(2)
+        ->and(glob("{$this->directory}/spool/{tmp,ready}/*", GLOB_BRACE))->toBe([]);
+})->with([
+    'the spool is a file' => [
+        fn (string $directory) => touch("{$directory}/spool"),
+        'Could not create spool',
+    ],
+    'the limit is reached' => [
+        fn () => config(['laradar-beacon.max_files' => 0]),
+        'limit of 0 files (LARADAR_SPOOL_MAX_FILES)',
+    ],
+]);
+
+it('logs a disk that fills up once a minute, and answers normally', function (): void {
+    foreach (['', '/tmp', '/ready'] as $directory) {
+        mkdir("{$this->directory}/spool{$directory}");
+    }
+
+    config(['laradar-beacon.spool' => $spool = ShortWriteStream::SCHEME."://{$this->directory}/spool"]);
+    stream_wrapper_register(ShortWriteStream::SCHEME, ShortWriteStream::class);
+    Route::get('/hello', fn () => 'hello');
+    Carbon::setTestNow('2026-12-29 12:00:10');
+
+    try {
+        $this->get('/hello')->assertOk()->assertSee('hello');
+        $this->get('/hello')->assertOk()->assertSee('hello');
+        $linesInOneMinute = $this->logLines();
+
+        Carbon::setTestNow('2026-12-29 12:01:10');
+        $this->get('/hello')->assertOk()->assertSee('hello');
+    } finally {
+        stream_wrapper_unregister(ShortWriteStream::SCHEME);
+        array_map(unlink(...), $this->faultMarkers($spool));
+    }
+
+    expect($linesInOneMinute)->toHaveCount(1)
+        ->and($this->logLines())->toHaveCount(2)
+        ->and(glob("{$this->directory}/spool/{tmp,ready}/*", GLOB_BRACE))->toBe([]);
+});
+
+it('leaves the response alone when the log is broken too', function (): void {
+    touch("{$this->directory}/spool");
+    Log::extend('broken', fn () => new Logger('broken', [new class extends AbstractProcessingHandler
+    {
+        protected function write(LogRecord $record): void
+        {
+            throw new LogicException('The log is broken.');
+        }
+    }]));
+    config(['logging.default' => 'broken', 'logging.channels.broken' => ['driver' => 'broken']]);
+    Route::get('/hello', fn () => 'hello');
+
+    expect(fn () => Log::warning('A line.'))->toThrow(LogicException::class);
+
+    $this->get('/hello')->assertOk()->assertSee('hello');
+
+    expect($this->faultMarkers("{$this->directory}/spool"))->toHaveCount(1);
 });
 
 /**

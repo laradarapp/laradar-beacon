@@ -27,6 +27,7 @@ abstract class TestCase extends Testbench
     {
         parent::tearDown();
 
+        array_map(unlink(...), $this->faultMarkers("{$this->directory}/spool"));
         (new Filesystem)->deleteDirectory($this->directory);
     }
 
@@ -38,6 +39,8 @@ abstract class TestCase extends Testbench
     protected function defineEnvironment($app): void
     {
         $app['config']->set('laradar-beacon.spool', "{$this->directory}/spool");
+        $app['config']->set('logging.default', 'single');
+        $app['config']->set('logging.channels.single.path', "{$this->directory}/laravel.log");
     }
 
     /**
@@ -48,5 +51,25 @@ abstract class TestCase extends Testbench
         config(['laradar-beacon.enabled' => true]);
 
         $this->app->register(BeaconServiceProvider::class, force: true);
+    }
+
+    /**
+     * The files that remember in which minute a problem with this spool was last logged.
+     *
+     * @return list<string>
+     */
+    protected function faultMarkers(string $spool): array
+    {
+        return glob(sys_get_temp_dir().'/laradar-beacon-'.hash('xxh128', $spool).'-*');
+    }
+
+    /**
+     * The lines of the application's log.
+     *
+     * @return list<string>
+     */
+    protected function logLines(): array
+    {
+        return @file("{$this->directory}/laravel.log") ?: [];
     }
 }

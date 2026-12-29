@@ -27,7 +27,11 @@ final class RequestRecorder
 
     private ?Carbon $respondedAt = null;
 
-    public function __construct(private readonly SpoolWriter $spool, private readonly Router $router) {}
+    public function __construct(
+        private readonly SpoolWriter $spool,
+        private readonly Router $router,
+        private readonly FaultLog $faults,
+    ) {}
 
     /**
      * Note when the response was ready, so that work done after sending it is not counted.
@@ -48,16 +52,17 @@ final class RequestRecorder
     {
         try {
             $this->spool->measure();
-        } catch (Throwable) {
-            // Never the host application's problem, and no reason to lose the record.
+        } catch (Throwable $fault) {
+            // No reason to lose the record.
+            $this->faults->report($fault);
         }
 
         try {
             if ($this->respondedAt instanceof Carbon) {
                 $this->spool->write($this->record($startedAt, $this->respondedAt, $request, $response)->toLine());
             }
-        } catch (Throwable) {
-            // Never the host application's problem.
+        } catch (Throwable $fault) {
+            $this->faults->report($fault);
         } finally {
             $this->respondedAt = null;
         }
