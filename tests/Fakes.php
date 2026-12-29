@@ -1,0 +1,25 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Laradar\Beacon\Tests;
+
+use Closure;
+
+/**
+ * What the functions in tests/functions.php do instead of PHP's own, until the end of the test.
+ */
+final class Fakes
+{
+    /** The time on this host's clock. */
+    public static ?int $time = null;
+
+    /** Called with the path of each directory that is about to be listed. */
+    public static ?Closure $listing = null;
+
+    public static function reset(): void
+    {
+        self::$time = null;
+        self::$listing = null;
+    }
+}

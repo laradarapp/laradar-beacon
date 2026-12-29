@@ -6,6 +6,8 @@ use Laradar\Beacon\SpoolUsage;
 use Laradar\Beacon\SpoolWriter;
 use Laradar\Beacon\Tests\TestCase;
 
+require_once __DIR__.'/functions.php';
+
 pest()->extend(TestCase::class)->in(__DIR__);
 
 /**

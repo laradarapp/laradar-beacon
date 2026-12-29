@@ -9,19 +9,20 @@ declare(strict_types=1);
  *     php two-users.php log <spool> <unix time>
  */
 
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 use Laradar\Beacon\FaultLog;
 use Laradar\Beacon\SpoolUsage;
 use Laradar\Beacon\SpoolWriter;
+use Laradar\Beacon\Tests\Fakes;
 use Psr\Log\AbstractLogger;
 
 require __DIR__.'/../vendor/autoload.php';
+require __DIR__.'/functions.php';
 
 [, $action, $spool] = $argv;
 
 if ($action === 'log') {
-    Carbon::setTestNow(Carbon::createFromTimestampUTC((int) $argv[3]));
+    Fakes::$time = (int) $argv[3];
     Log::swap(new class extends AbstractLogger
     {
         public function log($level, string|Stringable $message, array $context = []): void

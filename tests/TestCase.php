@@ -27,7 +27,8 @@ abstract class TestCase extends Testbench
     {
         parent::tearDown();
 
-        array_map(unlink(...), $this->faultMarkers("{$this->directory}/spool"));
+        Fakes::reset();
+        array_map(rmdir(...), $this->faultMarkers("{$this->directory}/spool"));
         (new Filesystem)->deleteDirectory($this->directory);
     }
 
@@ -54,7 +55,7 @@ abstract class TestCase extends Testbench
     }
 
     /**
-     * The files that remember in which minute a problem with this spool was last logged.
+     * The directories that remember in which minute a problem with this spool was last logged.
      *
      * @return list<string>
      */

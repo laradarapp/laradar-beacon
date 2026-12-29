@@ -5,10 +5,11 @@ declare(strict_types=1);
 use Illuminate\Support\Carbon;
 use Laradar\Beacon\FaultLog;
 use Laradar\Beacon\RequestRecord;
+use Laradar\Beacon\Tests\Fakes;
 
 beforeEach(function (): void {
     $this->spool = "{$this->directory}/spool";
-    Carbon::setTestNow('2026-12-29 12:00:10');
+    Fakes::$time = strtotime('2026-12-29 12:00:10');
 });
 
 it('logs once a minute for every process that uses the spool', function (): void {
@@ -17,7 +18,7 @@ it('logs once a minute for every process that uses the spool', function (): void
 
     expect($this->logLines())->toHaveCount(1);
 
-    Carbon::setTestNow('2026-12-29 12:01:00');
+    Fakes::$time = strtotime('2026-12-29 12:01:00');
     (new FaultLog($this->spool))->report(spoolFault($this->spool));
 
     expect($this->logLines())->toHaveCount(2);
@@ -43,15 +44,70 @@ it('keeps only the newest marker of its own spool', function (): void {
     (new FaultLog($other))->report(spoolFault($other));
     (new FaultLog($this->spool))->report(spoolFault($this->spool));
 
-    Carbon::setTestNow('2026-12-29 12:01:00');
+    Fakes::$time = strtotime('2026-12-29 12:01:00');
     (new FaultLog($this->spool))->report(spoolFault($this->spool));
 
     $others = $this->faultMarkers($other);
-    array_map(unlink(...), $others);
+    array_map(rmdir(...), $others);
 
     expect($others)->toHaveCount(1)
         ->and($this->faultMarkers($this->spool))->toHaveCount(1)
         ->and($this->faultMarkers($this->spool)[0])->toEndWith('-202612291201');
+});
+
+it('ignores a clock that the application has frozen', function (): void {
+    Carbon::setTestNow('2026-12-29 12:00:10');
+    (new FaultLog($this->spool))->report(spoolFault($this->spool));
+
+    Fakes::$time += 60;
+    (new FaultLog($this->spool))->report(spoolFault($this->spool));
+
+    expect($this->logLines())->toHaveCount(2);
+});
+
+it('creates nothing where a planted link points', function (): void {
+    $marker = faultMarker($this->spool, '202612291200');
+    symlink("{$this->directory}/down", $marker);
+
+    try {
+        (new FaultLog($this->spool))->report(spoolFault($this->spool));
+
+        expect(is_link($marker))->toBeTrue()
+            ->and(file_exists("{$this->directory}/down"))->toBeFalse()
+            ->and($this->logLines())->toBe([]);
+    } finally {
+        unlink($marker);
+    }
+});
+
+it('deletes nothing but empty markers', function (): void {
+    mkdir("{$this->directory}/victim");
+    touch("{$this->directory}/file");
+    $toDirectory = faultMarker($this->spool, '202612291156');
+    $toFile = faultMarker($this->spool, '202612291157');
+    $filled = faultMarker($this->spool, '202612291158');
+    $foreign = faultMarker($this->spool, '2026');
+    symlink("{$this->directory}/victim", $toDirectory);
+    symlink("{$this->directory}/file", $toFile);
+    mkdir($filled);
+    touch("{$filled}/content");
+    mkdir($foreign);
+    mkdir(faultMarker($this->spool, '202612291159'));
+
+    try {
+        (new FaultLog($this->spool))->report(spoolFault($this->spool));
+
+        expect($this->logLines())->toHaveCount(1)
+            ->and("{$this->directory}/victim")->toBeDirectory()
+            ->and("{$this->directory}/file")->toBeFile()
+            ->and("{$filled}/content")->toBeFile()
+            ->and($foreign)->toBeDirectory()
+            ->and(faultMarker($this->spool, '202612291159'))->not->toBeDirectory();
+    } finally {
+        unlink($toDirectory);
+        unlink($toFile);
+        unlink("{$filled}/content");
+    }
 });
 
 it('logs the message of the package itself', function (): void {
@@ -83,6 +139,14 @@ it('logs only the class of a fault that php raises in the package', function ():
     expect($this->logLines())->toHaveCount(1)
         ->and($this->logLines()[0])->toContain('JsonException')->not->toContain('Malformed');
 });
+
+/**
+ * The path of the marker that remembers a minute for this spool.
+ */
+function faultMarker(string $spool, string $minute): string
+{
+    return sys_get_temp_dir().'/laradar-beacon-'.hash('xxh128', $spool)."-{$minute}";
+}
 
 /**
  * A fault that the package throws itself.

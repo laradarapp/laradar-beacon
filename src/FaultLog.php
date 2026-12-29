@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Laradar\Beacon;
 
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Throwable;
@@ -14,10 +13,13 @@ use function dirname;
 /**
  * Tells the application's log about spool problems, in one line per minute at most.
  *
- * The minute is remembered as a marker file in the system's temporary directory. It cannot be in the
+ * The minute is remembered as an empty directory in the system's temporary directory. It cannot be in the
  * spool, which may be what is broken, and PHP-FPM workers share no memory. Only one process can create
  * the marker of a minute, and it is never changed afterwards, because a process of another system user
  * would not be allowed to.
+ *
+ * Every local user can write there and guess the name. A directory is safe, where a file is not:
+ * mkdir() and rmdir() never follow a link that someone else has put in its place.
  */
 final readonly class FaultLog
 {
@@ -44,19 +46,16 @@ final readonly class FaultLog
 
     private function claimMinute(): bool
     {
-        $marker = $this->markers.Carbon::now('UTC')->format('YmdHi');
-        $handle = @fopen($marker, 'x');
+        $marker = $this->markers.gmdate('YmdHi', time());
 
-        if ($handle === false) {
+        if (! @mkdir($marker, 0o700)) {
             return false;
         }
 
-        fclose($handle);
-
-        foreach (glob("{$this->markers}*") ?: [] as $other) {
+        foreach (glob($this->markers.str_repeat('[0-9]', 12)) ?: [] as $other) {
             if ($other < $marker) {
                 // In a sticky directory, another user's marker stays until that user's next one.
-                @unlink($other);
+                @rmdir($other);
             }
         }
 
