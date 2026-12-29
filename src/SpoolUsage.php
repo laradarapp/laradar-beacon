@@ -8,6 +8,7 @@ use Ramsey\Uuid\Uuid;
 use RuntimeException;
 
 use function in_array;
+use function is_string;
 
 /**
  * Knows whether the spool has reached its size or file limit.
@@ -52,6 +53,15 @@ final class SpoolUsage
         public readonly int $maxFiles,
         public readonly int $maxBytes,
     ) {}
+
+    /**
+     * A limit from the environment. Anything but a plain number, such as `5GB`, gives the default:
+     * converting it would limit the spool to 5 bytes.
+     */
+    public static function limit(mixed $value, int $default): int
+    {
+        return is_string($value) && ctype_digit($value) ? (int) $value : $default;
+    }
 
     /**
      * The limit that the last measurement found reached, if any. This never measures.

@@ -18,9 +18,9 @@ return [
 
     /*
      * Recording pauses while the spool holds this many files, or this many bytes, until
-     * laradar-watcher has made room.
+     * laradar-watcher has made room. Anything but a plain number gives the default.
      */
-    'max_files' => (int) env('LARADAR_SPOOL_MAX_FILES', SpoolUsage::DEFAULT_MAX_FILES),
-    'max_bytes' => (int) env('LARADAR_SPOOL_MAX_BYTES', SpoolUsage::DEFAULT_MAX_BYTES),
+    'max_files' => SpoolUsage::limit(env('LARADAR_SPOOL_MAX_FILES'), SpoolUsage::DEFAULT_MAX_FILES),
+    'max_bytes' => SpoolUsage::limit(env('LARADAR_SPOOL_MAX_BYTES'), SpoolUsage::DEFAULT_MAX_BYTES),
 
 ];

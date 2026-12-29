@@ -46,6 +46,19 @@ it('takes the spool limits from the environment', function (): void {
     }
 });
 
+it('falls back to the default for a limit that is not a plain number', function (string $value): void {
+    putenv("LARADAR_SPOOL_MAX_FILES={$value}");
+    putenv("LARADAR_SPOOL_MAX_BYTES={$value}");
+
+    try {
+        expect(require __DIR__.'/../config/laradar-beacon.php')
+            ->toMatchArray(['max_files' => 250_000, 'max_bytes' => 5_368_709_120]);
+    } finally {
+        putenv('LARADAR_SPOOL_MAX_FILES');
+        putenv('LARADAR_SPOOL_MAX_BYTES');
+    }
+})->with(['', '5GB', '-1', '1.5', '1e6', 'true', 'null', 'none']);
+
 it('records with a configuration cached before the limits existed', function (): void {
     $this->app->instance('config_loaded_from_cache', true);
     config(['laradar-beacon' => ['enabled' => true, 'spool' => "{$this->directory}/spool"]]);
