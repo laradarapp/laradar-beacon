@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Http\Request;
+use Illuminate\Routing\CompiledRouteCollection;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Route;
 use Symfony\Component\Finder\Finder;
@@ -94,8 +95,8 @@ it('records each of several requests handled by one process', function (): void 
         ->and(array_unique(array_column($records, 'trace_id')))->toHaveCount(2);
 });
 
-it('never writes a value sent by the client', function (string $override): void {
-    Route::any('/reset/{token}', fn () => 'reset');
+it('never writes a value sent by the client', function (string $method, string $override, string $recorded): void {
+    Route::post('/reset/{token}', fn () => 'reset');
 
     $this->withHeaders([
         'X-Secret' => 'marker-header',
@@ -104,21 +105,57 @@ it('never writes a value sent by the client', function (string $override): void 
         'User-Agent' => 'marker-agent',
         'Host' => 'marker-host.test',
         'X-HTTP-Method-Override' => $override,
-    ])->post('/reset/marker-parameter?query=marker-query', [
+    ])->call($method, '/reset/marker-parameter?query=marker-query', [
         '_method' => $override,
         'password' => 'marker-body',
     ]);
 
-    $written = '';
+    expect(records($this->directory))->toHaveCount(1)
+        ->and(records($this->directory)[0]['method'])->toBe($recorded)
+        ->and(stripos(spoolBytes($this->directory), 'marker'))->toBeFalse();
+})->with([
+    'letters as method' => ['POST', 'MARKERMETHOD', 'POST'],
+    'not a method' => ['POST', 'marker-method', 'POST'],
+    'options' => ['OPTIONS', '', 'OPTIONS'],
+    'post overridden to options' => ['POST', 'OPTIONS', 'OPTIONS'],
+]);
 
-    foreach (Finder::create()->files()->ignoreDotFiles(false)->in("{$this->directory}/spool") as $file) {
-        $written .= $file->getFilename().$file->getContents();
+it('records an automatic answer to options without a path', function (string $method, array $body, bool $cached): void {
+    Route::get('/reset-password/{token}', fn () => 'reset');
+    Route::options('/other/{item}', fn () => 'other');
+
+    if ($cached) {
+        cacheRoutes();
     }
 
+    $this->call($method, '/reset-password/SECRET-TOKEN', $body)->assertOk()->assertHeader('Allow', 'GET,HEAD');
+
     expect(records($this->directory))->toHaveCount(1)
-        ->and($written)->toContain('"method":"POST"')
-        ->and(stripos($written, 'marker'))->toBeFalse();
-})->with(['letters' => 'MARKERMETHOD', 'not a method' => 'marker-method']);
+        ->and(records($this->directory)[0])->toMatchArray(['method' => 'OPTIONS', 'domain' => '', 'path' => ''])
+        ->and(spoolBytes($this->directory))->not->toContain('SECRET-TOKEN');
+})->with([
+    'options' => ['OPTIONS', []],
+    'post overridden in the body' => ['POST', ['_method' => 'OPTIONS']],
+])->with(['routes' => false, 'cached routes' => true]);
+
+it('records the pattern of an options route the application registered', function (string $uri, string $domain, string $path, bool $cached): void {
+    Route::options('/only/{item}', fn () => 'only');
+    Route::any('/any/{item}', fn () => 'any');
+    Route::domain('{account}.example.com')->options('/only/{item}', fn () => 'domain');
+
+    if ($cached) {
+        cacheRoutes();
+    }
+
+    $this->call('OPTIONS', $uri)->assertOk();
+
+    expect(records($this->directory))->toHaveCount(1)
+        ->and(records($this->directory)[0])->toMatchArray(['method' => 'OPTIONS', 'domain' => $domain, 'path' => $path]);
+})->with([
+    'options' => ['/only/7', '', '/only/{item}'],
+    'any' => ['/any/7', '', '/any/{item}'],
+    'options on a domain' => ['http://acme.example.com/only/7', '{account}.example.com', '/only/{item}'],
+])->with(['routes' => false, 'cached routes' => true]);
 
 it('leaves the response alone when the spool is a file', function (): void {
     touch("{$this->directory}/spool");
@@ -150,4 +187,28 @@ function records(string $directory): array
         fn (string $line): array => json_decode($line, true, flags: JSON_THROW_ON_ERROR),
         explode("\n", rtrim($lines, "\n")),
     );
+}
+
+/**
+ * Everything in the spool, file names included, as raw bytes.
+ */
+function spoolBytes(string $directory): string
+{
+    $bytes = '';
+
+    foreach (Finder::create()->files()->ignoreDotFiles(false)->in("{$directory}/spool") as $file) {
+        $bytes .= $file->getFilename().$file->getContents();
+    }
+
+    return $bytes;
+}
+
+/**
+ * Swap the registered routes for the compiled collection that `route:cache` produces.
+ */
+function cacheRoutes(): void
+{
+    Route::setCompiledRoutes(Route::getRoutes()->compile());
+
+    expect(Route::getRoutes())->toBeInstanceOf(CompiledRouteCollection::class);
 }

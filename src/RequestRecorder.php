@@ -6,6 +6,7 @@ namespace Laradar\Beacon;
 
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
+use Illuminate\Routing\Router;
 use Illuminate\Support\Carbon;
 use Ramsey\Uuid\Uuid;
 use Symfony\Component\HttpFoundation\Response;
@@ -26,7 +27,7 @@ final class RequestRecorder
 
     private ?Carbon $respondedAt = null;
 
-    public function __construct(private readonly SpoolWriter $spool) {}
+    public function __construct(private readonly SpoolWriter $spool, private readonly Router $router) {}
 
     /**
      * Note when the response was ready, so that work done after sending it is not counted.
@@ -58,8 +59,7 @@ final class RequestRecorder
 
     private function record(Carbon $startedAt, Carbon $respondedAt, Request $request, Response $response): RequestRecord
     {
-        $route = $request->route();
-        $route = $route instanceof Route ? $route : null;
+        $route = $this->route($request);
         $timestamp = $this->microseconds($startedAt);
 
         return new RequestRecord(
@@ -73,6 +73,30 @@ final class RequestRecorder
             path: $route instanceof Route ? '/'.ltrim($route->uri(), '/') : '',
             status: $response->getStatusCode(),
         );
+    }
+
+    /**
+     * The route the application registered for the request, if there is one.
+     *
+     * When a URL only answers to other methods, Laravel replies to OPTIONS through a route it makes up
+     * on the spot, with the raw path as its pattern. Such a route responds to OPTIONS alone and is not
+     * in the collection. Patterns are compared, because cached routes are not always the same objects.
+     */
+    private function route(Request $request): ?Route
+    {
+        $route = $request->route();
+
+        if (! $route instanceof Route || $route->methods() !== ['OPTIONS']) {
+            return $route instanceof Route ? $route : null;
+        }
+
+        foreach ($this->router->getRoutes()->get('OPTIONS') as $registered) {
+            if ($registered->uri() === $route->uri() && $registered->getDomain() === $route->getDomain()) {
+                return $route;
+            }
+        }
+
+        return null;
     }
 
     /**
