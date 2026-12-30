@@ -38,11 +38,7 @@ final class BeaconServiceProvider extends ServiceProvider
             return;
         }
 
-        $recorder = new RequestRecorder(
-            $this->spoolWriter(),
-            $this->app->make('router'),
-            new FaultLog(config('laradar-beacon.spool')),
-        );
+        $recorder = new Recorder($kernel, $this->spoolWriter(), new FaultLog(config('laradar-beacon.spool')));
 
         $this->app->make('events')->listen(RequestHandled::class, $recorder->responseReady(...));
 

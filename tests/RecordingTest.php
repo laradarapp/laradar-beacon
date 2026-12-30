@@ -3,17 +3,21 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Http\Kernel;
+use Illuminate\Foundation\Application;
+use Illuminate\Foundation\Http\Events\RequestHandled;
 use Illuminate\Http\Request;
 use Illuminate\Routing\CompiledRouteCollection;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
+use Laradar\Beacon\FaultLog;
+use Laradar\Beacon\Recorder;
 use Laradar\Beacon\Tests\Fakes;
 use Laradar\Beacon\Tests\ShortWriteStream;
 use Monolog\Handler\AbstractProcessingHandler;
 use Monolog\Logger;
 use Monolog\LogRecord;
-use Symfony\Component\Finder\Finder;
 
 beforeEach(function (): void {
     $this->enableBeacon();
@@ -60,6 +64,58 @@ it('records the fields and types of the format', function (): void {
         ->and($record['path'])->toBe('/')
         ->and($record['trace_id'])->toBeUuid()
         ->and($record['execution_id'])->toBeUuid()->not->toBe($record['trace_id']);
+});
+
+it('writes every type exactly as the format specifies', function (): void {
+    foreach (explode("\n", rtrim(formatFixture('chunk-all-types.ndjson').formatFixture('chunk-requests.ndjson'), "\n")) as $line) {
+        expect(Recorder::encode((array) json_decode($line)))->toBe("{$line}\n");
+    }
+});
+
+it('gives all records of a request the same ids', function (): void {
+    $recorder = separateRecorder($this->app, $this->directory);
+    Route::get('/hello', function () use ($recorder): string {
+        $recorder->add('cache_event', 1, ['event' => 'hit', 'key' => 'first']);
+        $recorder->add('cache_event', 2, ['event' => 'miss', 'key' => 'second']);
+
+        return 'hello';
+    });
+
+    $this->get('/hello')->assertOk();
+    $this->get('/hello')->assertOk();
+
+    $records = records("{$this->directory}/separate");
+
+    expect(glob("{$this->directory}/separate/spool/ready/*"))->toHaveCount(2)
+        ->and(array_column($records, 'type'))->toBe(['cache_event', 'cache_event', 'request', 'cache_event', 'cache_event', 'request'])
+        ->and(array_count_values(array_column($records, 'trace_id')))->toHaveCount(2)->each->toBe(3)
+        ->and(array_count_values(array_column($records, 'execution_id')))->toHaveCount(2)->each->toBe(3);
+});
+
+it('records nothing outside a request', function (): void {
+    $recorder = separateRecorder($this->app, $this->directory);
+    Route::get('/hello', fn () => 'hello');
+
+    $recorder->add('cache_event', 1, ['event' => 'hit', 'key' => 'before']);
+    $this->get('/hello')->assertOk();
+    $recorder->add('cache_event', 1, ['event' => 'hit', 'key' => 'after']);
+    $this->get('/hello')->assertOk();
+
+    expect(array_column(records("{$this->directory}/separate"), 'type'))->toBe(['request', 'request']);
+});
+
+it('drops a record that cannot be encoded and writes the others', function (): void {
+    $recorder = separateRecorder($this->app, $this->directory);
+    Route::get('/hello', function () use ($recorder): string {
+        $recorder->add('cache_event', 1, ['event' => 'hit', 'key' => 'good']);
+        rescue(fn () => $recorder->add('cache_event', 2, ['event' => 'hit', 'key' => "bad\xB1"]), report: false);
+
+        return 'hello';
+    });
+
+    $this->get('/hello')->assertOk();
+
+    expect(array_column(records("{$this->directory}/separate"), 'type'))->toBe(['cache_event', 'request']);
 });
 
 it('measures from the start until the response is ready', function (): void {
@@ -303,32 +359,18 @@ it('leaves the response alone when the log is broken too', function (): void {
 });
 
 /**
- * Every record in the spool.
- *
- * @return list<array<string, mixed>>
+ * A recorder for records of the test's own choice, beside the package's, with its spool under separate/.
  */
-function records(string $directory): array
+function separateRecorder(Application $app, string $directory): Recorder
 {
-    $lines = implode('', array_map(file_get_contents(...), glob("{$directory}/spool/ready/*.ndjson")));
+    mkdir("{$directory}/separate");
+    $kernel = $app->make(Kernel::class);
+    $recorder = new Recorder($kernel, spoolWriter("{$directory}/separate/spool"), new FaultLog("{$directory}/spool"));
 
-    return array_map(
-        fn (string $line): array => json_decode($line, true, flags: JSON_THROW_ON_ERROR),
-        explode("\n", rtrim($lines, "\n")),
-    );
-}
+    Event::listen(RequestHandled::class, $recorder->responseReady(...));
+    $kernel->whenRequestLifecycleIsLongerThan(-INF, $recorder->requestTerminated(...));
 
-/**
- * Everything in the spool, file names included, as raw bytes.
- */
-function spoolBytes(string $directory): string
-{
-    $bytes = '';
-
-    foreach (Finder::create()->files()->ignoreDotFiles(false)->in("{$directory}/spool") as $file) {
-        $bytes .= $file->getFilename().$file->getContents();
-    }
-
-    return $bytes;
+    return $recorder;
 }
 
 /**

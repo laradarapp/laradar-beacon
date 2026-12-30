@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Support\Carbon;
 use Laradar\Beacon\FaultLog;
-use Laradar\Beacon\RequestRecord;
+use Laradar\Beacon\Recorder;
 use Laradar\Beacon\Tests\Fakes;
 
 beforeEach(function (): void {
@@ -128,10 +128,8 @@ it('logs only the class of any other fault', function (Throwable $fault, string 
 ]);
 
 it('logs only the class of a fault that php raises in the package', function (): void {
-    $record = new RequestRecord(1, 'trace', 'execution', 1, 'GET', '', "/marker\xB1", 200);
-
     try {
-        $record->toLine();
+        Recorder::encode(['path' => "/marker\xB1"]);
     } catch (JsonException $fault) {
         (new FaultLog($this->spool))->report($fault);
     }

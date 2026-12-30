@@ -4,44 +4,91 @@ declare(strict_types=1);
 
 namespace Laradar\Beacon;
 
+use Illuminate\Http\Request;
+use Illuminate\Routing\Route;
+use Illuminate\Routing\Router;
+
+use function in_array;
+
 /**
- * One request, as version 1 of the `request` record in tests/Formats/README.md.
+ * What a `request` record says about the request itself. Nothing in it is a value sent by the client.
  */
 final readonly class RequestRecord
 {
+    private const array STANDARD_METHODS = [
+        'GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'CONNECT', 'TRACE',
+    ];
+
     /**
-     * @param  int  $timestamp  Start of the request, in microseconds since the Unix epoch
-     * @param  int  $duration  Microseconds from the start until the response was ready
      * @param  string  $domain  The route's own domain pattern, or empty
      * @param  string  $path  The route pattern, or empty when no route matched
      */
-    public function __construct(
-        public int $timestamp,
-        public string $traceId,
-        public string $executionId,
-        public int $duration,
-        public string $method,
-        public string $domain,
-        public string $path,
-        public int $status,
+    private function __construct(
+        private string $method,
+        private string $domain,
+        private string $path,
     ) {}
 
-    /**
-     * The record as one line of a chunk, including its newline.
-     */
-    public function toLine(): string
+    public static function of(Request $request, Router $router): self
     {
-        return json_encode([
-            'v' => 1,
-            'type' => 'request',
-            'timestamp' => $this->timestamp,
-            'trace_id' => $this->traceId,
-            'execution_id' => $this->executionId,
-            'duration' => $this->duration,
+        $route = self::route($request, $router);
+
+        return new self(
+            method: self::method($request),
+            domain: $route?->getDomain() ?? '',
+            path: $route instanceof Route ? '/'.ltrim($route->uri(), '/') : '',
+        );
+    }
+
+    /**
+     * The type's own fields, in the order of the format specification.
+     *
+     * @param  int  $duration  Microseconds from the start until the response was ready
+     * @return array<string, int|string>
+     */
+    public function fields(int $duration, int $status): array
+    {
+        return [
+            'duration' => $duration,
             'method' => $this->method,
             'domain' => $this->domain,
             'path' => $this->path,
-            'status' => $this->status,
-        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)."\n";
+            'status' => $status,
+        ];
+    }
+
+    /**
+     * The route the application registered for the request, if there is one.
+     *
+     * When a URL only answers to other methods, Laravel replies to OPTIONS through a route it makes up
+     * on the spot, with the raw path as its pattern. Such a route responds to OPTIONS alone and is not
+     * in the collection. Patterns are compared, because cached routes are not always the same objects.
+     */
+    private static function route(Request $request, Router $router): ?Route
+    {
+        $route = $request->route();
+
+        if (! $route instanceof Route || $route->methods() !== ['OPTIONS']) {
+            return $route instanceof Route ? $route : null;
+        }
+
+        foreach ($router->getRoutes()->get('OPTIONS') as $registered) {
+            if ($registered->uri() === $route->uri() && $registered->getDomain() === $route->getDomain()) {
+                return $route;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * `_method` and `X-HTTP-Method-Override` let a body or header value into the request's method,
+     * so only a well-known one is taken from there.
+     */
+    private static function method(Request $request): string
+    {
+        $method = $request->getMethod();
+
+        return in_array($method, self::STANDARD_METHODS, true) ? $method : $request->getRealMethod();
     }
 }
