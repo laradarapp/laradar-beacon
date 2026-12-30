@@ -80,3 +80,11 @@ it('keeps the throw site when the application has no frame', function (string $e
     expect(json_decode(shell_exec(escapeshellarg(PHP_BINARY).' '.escapeshellarg("{$base}/{$entry}")), true))
         ->toBe([['file' => 'vendor/Library.php', 'line' => 3], [basename($entry)]]);
 })->with(['public/index.php', 'public/admin.php', 'artisan']);
+
+it('keeps a directory that is named like the path of the application', function (): void {
+    $this->app->setBasePath('/app');
+    $exception = new RuntimeException;
+    (new ReflectionProperty(Exception::class, 'file'))->setValue($exception, '/app/src/app/Orders.php');
+
+    expect(Location::of($exception)->file)->toBe('src/app/Orders.php');
+});

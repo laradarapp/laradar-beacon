@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 
@@ -67,4 +68,25 @@ it('cuts very long sql', function (): void {
     $this->get('/orders')->assertOk();
 
     expect(strlen(recordsOf($this->directory, 'query')[0]['sql']))->toBeGreaterThan(32_760)->toBeLessThanOrEqual(32_768);
+});
+
+it('keeps sql that contains the path of the application', function (): void {
+    $spool = $this->directory;
+    Route::get('/products', function (): string {
+        $this->app->setBasePath('/app');
+        DB::select("select '/app/products'");
+
+        try {
+            DB::select("select missing from '/app/products'");
+        } catch (QueryException $error) {
+            report($error);
+        }
+
+        return 'products';
+    });
+
+    $this->get('/products')->assertOk();
+
+    expect(recordsOf($spool, 'query')[0]['sql'])->toBe("select '/app/products'")
+        ->and(recordsOf($spool, 'exception')[0]['message'])->toEndWith("select missing from '/app/products'");
 });

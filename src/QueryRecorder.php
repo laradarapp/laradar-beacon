@@ -31,8 +31,8 @@ final readonly class QueryRecorder
 
             $this->recorder->add('query', Recorder::now() - $duration, [
                 'duration' => $duration,
-                'sql' => Text::clean($event->sql, self::MAX_SQL_BYTES),
-                'connection' => Text::clean((string) $event->connectionName, self::MAX_CONNECTION_BYTES),
+                'sql' => Text::identifier($event->sql, self::MAX_SQL_BYTES),
+                'connection' => Text::identifier((string) $event->connectionName, self::MAX_CONNECTION_BYTES),
             ]);
         } catch (Throwable $fault) {
             $this->faults->report($fault);

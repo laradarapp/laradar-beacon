@@ -26,16 +26,29 @@ final class Text
     private static ?string $basePathPattern = null;
 
     /**
-     * Valid UTF-8 without database values, URLs or the application's base path, of at most this many bytes.
+     * Free text, such as a message or a trace: safe as below, and without the application's base path.
      */
     public static function clean(string $text, int $maxBytes = PHP_INT_MAX): string
+    {
+        return str_contains($text, '/')
+            ? self::cut(self::withoutBasePath(self::identifier($text)), $maxBytes)
+            : self::identifier($text, $maxBytes);
+    }
+
+    /**
+     * Valid UTF-8 without database values or URLs, of at most this many bytes.
+     *
+     * For what names or groups something, such as a cache key, SQL or the pattern of a route. These keep what looks
+     * like the base path: `/app` is where many containers keep the application, and as well the start of a route.
+     */
+    public static function identifier(string $text, int $maxBytes = PHP_INT_MAX): string
     {
         if (! mb_check_encoding($text, 'UTF-8')) {
             $text = mb_scrub($text, 'UTF-8');
         }
 
-        // Nearly every text ends here, and there are many in a request. Without a slash there is no URL and no path.
-        // No search starts with a space, because it would stop at each one of a query.
+        // Nearly every text ends here, and there are many in a request. The searches are wider than the rules:
+        // one that starts with a space would stop at each space of a query.
         if (strlen($text) <= $maxBytes
             && ! str_contains($text, '/')
             && ! str_contains($text, 'SQLSTATE[')
@@ -43,20 +56,7 @@ final class Text
             return $text;
         }
 
-        return self::cut(self::withoutBasePath(self::withoutUrls(self::withoutDatabaseValues($text))), $maxBytes);
-    }
-
-    /**
-     * The same for the pattern of a route, which keeps the base path. A route may well start with `/app`, where
-     * many containers keep the application, and it is an address and not a file.
-     */
-    public static function route(string $pattern, int $maxBytes): string
-    {
-        if (! mb_check_encoding($pattern, 'UTF-8')) {
-            $pattern = mb_scrub($pattern, 'UTF-8');
-        }
-
-        return self::cut(self::withoutUrls(self::withoutDatabaseValues($pattern)), $maxBytes);
+        return self::cut(self::withoutUrls(self::withoutDatabaseValues($text)), $maxBytes);
     }
 
     /**
@@ -90,7 +90,7 @@ final class Text
         // Without a connection there is a driver code as well, but the SQLSTATE is always the first of these.
         $code = ($error->errorInfo[0] ?? null) ?: $error->getCode();
 
-        return self::cut("SQLSTATE[{$code}] ".self::clean($error->getSql()), $maxBytes);
+        return self::cut("SQLSTATE[{$code}] ".self::identifier($error->getSql()), $maxBytes);
     }
 
     /**
@@ -148,13 +148,14 @@ final class Text
         }
 
         $paths = array_map(
-            fn (string $path): string => str_replace('/', '\\\\*+/', preg_quote($path, '~')),
+            fn (string $path): string => str_replace('/', '\\\\*+/', preg_quote(mb_scrub($path, 'UTF-8'), '~')),
             array_unique($paths),
         );
 
         // Only from the start of a run of backslashes, so that a long one takes one pass. A longer name that
-        // starts the same is another directory.
-        return '~(?<!\\\\)(?:'.implode('|', $paths).')(?:\\\\*+/|(?!\w|-|\.\w))~';
+        // starts the same is another directory. What comes before is not looked at: it may be a colour code or an
+        // escaped newline.
+        return '~(?<!\\\\)(?:'.implode('|', $paths).')(?:\\\\*+/|(?!\.?[\p{L}\p{M}\p{N}_+@%\~\-]))~u';
     }
 
     /**

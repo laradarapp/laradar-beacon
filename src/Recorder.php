@@ -109,7 +109,7 @@ final class Recorder
     public function requestName(): string
     {
         if ($this->requestName === '') {
-            $this->requestName = Text::route(RequestRecord::of($this->currentRequest())->name(), self::MAX_NAME_BYTES);
+            $this->requestName = Text::identifier(RequestRecord::of($this->currentRequest())->name(), self::MAX_NAME_BYTES);
         }
 
         return $this->requestName;

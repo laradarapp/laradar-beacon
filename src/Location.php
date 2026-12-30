@@ -41,7 +41,7 @@ final readonly class Location
             }
         }
 
-        return new self(Text::clean(self::relative($file), self::MAX_FILE_BYTES), $line);
+        return new self(Text::identifier(self::relative($file), self::MAX_FILE_BYTES), $line);
     }
 
     private static function isApplicationCode(string $file): bool

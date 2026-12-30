@@ -80,7 +80,7 @@ final readonly class UserRecorder
     private function text(mixed $value): string
     {
         return is_string($value) || is_int($value) || is_float($value)
-            ? Text::clean((string) $value, self::MAX_BYTES)
+            ? Text::identifier((string) $value, self::MAX_BYTES)
             : '';
     }
 }

@@ -74,13 +74,17 @@ it('makes paths within the application relative', function (string $text, string
         "#0 BASE/app/Orders.php(12): total()\n#1 BASE/vendor/laravel/framework/src/Illuminate/Routing/Route.php(261): {closure}()",
         "#0 app/Orders.php(12): total()\n#1 vendor/laravel/framework/src/Illuminate/Routing/Route.php(261): {closure}()",
     ],
+    'before other characters' => ['BASE:3 (BASE) “BASE”, BASE… BASE', ':3 () “”, … '],
+    'after other characters' => ["\e[31mBASE/a \\nBASE/b", "\e[31ma \\nb"],
     'the base path itself' => ['Cannot write to BASE. See "BASE".', 'Cannot write to . See "".'],
 ]);
 
 it('leaves other paths alone', function (): void {
     $base = $this->useApplicationFiles([]);
 
-    expect(Text::clean("{$base}2/x {$base}-old/x {$base}.old/x /usr/x", 1000))->toBe("{$base}2/x {$base}-old/x {$base}.old/x /usr/x");
+    $text = "{$base}2/x {$base}-old/x {$base}.old/x {$base}é/x {$base}2 /usr/x";
+
+    expect(Text::clean($text, 1000))->toBe($text);
 
     $this->app->setBasePath('/');
 
@@ -143,11 +147,19 @@ it('takes a megabyte of text', function (string $text): void {
     'invalid bytes' => [fn () => str_repeat("\xB1", 1024 ** 2)],
 ]);
 
-it('makes the pattern of a route safe', function (string $pattern, string $clean): void {
-    expect(Text::route($pattern, 40))->toBe($clean);
+it('makes an identifier safe', function (string $pattern, string $clean): void {
+    expect(Text::identifier($pattern, 40))->toBe($clean);
 })->with([
     'a url' => ['/go/https://marker@example.com/marker', '/go/https://example.com/[redacted]'],
     'a database error' => ['/SQLSTATE[23505] marker', '/SQLSTATE[23505]'],
     'too long' => ['/'.str_repeat('é', 30), '/'.str_repeat('é', 19)],
     'invalid bytes' => ["/a\xFF", '/a?'],
 ]);
+
+it('keeps what looks like the base path in an identifier', function (): void {
+    $this->app->setBasePath('/app');
+
+    expect(Text::identifier('a/app/b /app/c', 100))->toBe('a/app/b /app/c')
+        // In free text, nothing tells this from a path that follows a colour code or an escaped newline.
+        ->and(Text::clean('/usr/app/x /app2/y', 100))->toBe('/usrx /app2/y');
+});

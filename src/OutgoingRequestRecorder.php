@@ -85,7 +85,7 @@ final readonly class OutgoingRequestRecorder
 
             $this->recorder->add('outgoing_request', Recorder::now() - $duration, [
                 'duration' => $duration,
-                'host' => Text::clean($request->getUri()->getHost(), self::MAX_HOST_BYTES),
+                'host' => Text::identifier($request->getUri()->getHost(), self::MAX_HOST_BYTES),
                 'status' => $this->status($outcome),
             ]);
         } catch (Throwable $fault) {

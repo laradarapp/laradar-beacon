@@ -90,3 +90,17 @@ it('never writes the id of a session that is kept in the cache', function (): vo
         ->and(array_column(recordsOf($this->directory, 'cache_event'), 'event'))->toContain('miss', 'write', 'hit', 'delete')
         ->and(spoolBytes($this->directory))->not->toContain($ids[0])->not->toContain($ids[1]);
 });
+
+it('keeps a key that contains the path of the application', function (): void {
+    $spool = $this->directory;
+    Route::get('/products', function (): string {
+        $this->app->setBasePath('/app');
+        Cache::get('a/app/b');
+
+        return 'products';
+    });
+
+    $this->get('/products')->assertOk();
+
+    expect(recordsOf($spool, 'cache_event')[0]['key'])->toBe('a/app/b');
+});

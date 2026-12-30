@@ -60,7 +60,7 @@ final readonly class LogRecorder
 
             $timestamp = Recorder::now();
             $fields = [
-                'level' => Text::clean((string) $event->level, self::MAX_LEVEL_BYTES),
+                'level' => Text::identifier((string) $event->level, self::MAX_LEVEL_BYTES),
                 'message' => $error instanceof QueryException
                     ? Text::message($error, self::MAX_MESSAGE_BYTES)
                     : Text::clean($message, self::MAX_MESSAGE_BYTES),

@@ -46,7 +46,7 @@ final readonly class CacheRecorder
             $this->recorder->add('cache_event', Recorder::now(), [
                 'event' => self::EVENTS[$event::class],
                 // Sessions kept in a cache use their id as the key, and whoever has the id is signed in.
-                'key' => $this->isSessionId($key) ? '[session]' : Text::clean($key, self::MAX_KEY_BYTES),
+                'key' => $this->isSessionId($key) ? '[session]' : Text::identifier($key, self::MAX_KEY_BYTES),
             ]);
         } catch (Throwable $fault) {
             $this->faults->report($fault);

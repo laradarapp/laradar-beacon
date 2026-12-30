@@ -45,7 +45,7 @@ final readonly class ExceptionRecorder
 
             $this->recorder->add('exception', Recorder::now(), [
                 // Unlike the class name, this has no path in it for an anonymous class.
-                'class' => Text::clean(get_debug_type($exception), self::MAX_CLASS_BYTES),
+                'class' => Text::identifier(get_debug_type($exception), self::MAX_CLASS_BYTES),
                 'message' => Text::message($exception, self::MAX_MESSAGE_BYTES),
                 'file' => $location->file,
                 'line' => $location->line,
