@@ -23,6 +23,9 @@ use function dirname;
  */
 final readonly class FaultLog
 {
+    /** How each line starts, by which the package recognises its own. */
+    public const string PREFIX = 'Laradar could not record: ';
+
     private string $markers;
 
     public function __construct(string $spool)
@@ -37,7 +40,7 @@ final readonly class FaultLog
     {
         try {
             if ($this->claimMinute()) {
-                Log::warning('Laradar could not record: '.$this->describe($fault));
+                Log::warning(self::PREFIX.$this->describe($fault));
             }
         } catch (Throwable) {
             // Never the host application's problem.

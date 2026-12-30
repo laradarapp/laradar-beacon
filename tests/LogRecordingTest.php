@@ -1,0 +1,173 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Contracts\Http\Kernel;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Route;
+
+beforeEach(function (): void {
+    useDatabase();
+    $this->enableBeacon();
+});
+
+it('records a log line and the request that wrote it', function (): void {
+    Route::get('/items/{item}', function (): string {
+        Log::warning('Payment for Zoë delayed', ['customer' => 'Zoë', 'payment' => ['card_number' => 'marker', 'amount' => 129.5]]);
+        Log::info('Stock checked');
+
+        return 'item';
+    });
+
+    $this->get('/items/7')->assertOk();
+
+    $logs = recordsOf($this->directory, 'log');
+
+    expect($logs)->toHaveCount(2)
+        ->and($logs[0])->toMatchArray([
+            'level' => 'warning',
+            'message' => 'Payment for Zoë delayed',
+            'context' => ['customer' => 'Zoë', 'payment' => ['card_number' => '[redacted]', 'amount' => 129.5]],
+            'execution_type' => 'request',
+            'execution_name' => 'GET /items/{item}',
+        ])
+        ->and($logs[1]['context'])->toBe([])
+        ->and(array_keys($logs[0]))->toBe(array_keys(specifiedTypes('log')))
+        ->and(spoolBytes($this->directory))
+        ->toContain('"message":"Stock checked","context":{},')
+        ->not->toContain('marker');
+});
+
+it('records from the configured level on', function (mixed $minimum, array $recorded): void {
+    config(['laradar-beacon.log_level' => $minimum]);
+    $this->enableBeacon();
+    Route::get('/hello', function (): string {
+        foreach (['debug', 'info', 'notice', 'warning', 'error', 'critical', 'alert', 'emergency'] as $level) {
+            Log::log($level, 'A line.');
+        }
+
+        return 'hello';
+    });
+
+    $this->get('/hello')->assertOk();
+
+    expect(array_slice(array_column(recordsOf($this->directory, 'log'), 'level'), 0, count($recorded)))->toBe($recorded);
+})->with([
+    ['Error', ['error', 'critical', 'alert', 'emergency']],
+    ['emergency', ['emergency']],
+    ['unknown', ['debug', 'info', 'notice', 'warning', 'error', 'critical', 'alert', 'emergency']],
+    [null, ['debug', 'info', 'notice', 'warning', 'error', 'critical', 'alert', 'emergency']],
+]);
+
+it('has no name for a request without a route yet', function (): void {
+    $this->app->make(Kernel::class)->pushMiddleware(LoggingMiddleware::class);
+    Route::get('/hello', fn () => 'hello');
+
+    $this->get('/hello')->assertOk();
+
+    expect(array_column(recordsOf($this->directory, 'log'), 'execution_name'))->toBe(['']);
+});
+
+it('always writes the context as an object', function (array $context, string $json): void {
+    Route::get('/hello', fn () => Log::info('A line.', $context) ?? 'hello');
+
+    $this->get('/hello')->assertOk();
+
+    expect(recordsOf($this->directory, 'log'))->toHaveCount(1)
+        ->and(spoolBytes($this->directory))->toContain("\"context\":{$json},\"execution_type\"");
+})->with([
+    'empty' => [[], '{}'],
+    'a list' => [['a', 'b'], '{"0":"a","1":"b"}'],
+    'not a number' => [['ratio' => NAN, 'limits' => [INF, -INF]], '{"ratio":"NAN","limits":["INF","-INF"]}'],
+    'invalid bytes' => [["k\xB1" => "v\xB1"], '{"k?":"v?"}'],
+    'as large as it may be' => [['text' => str_repeat('x', 65_536 - 11)], '{"text":"'.str_repeat('x', 65_536 - 11).'"}'],
+    'too large' => [['text' => str_repeat('x', 65_536 - 10)], '{"_laradar":"context too large","bytes":65537}'],
+]);
+
+it('cuts a very long message', function (): void {
+    Route::get('/hello', fn () => Log::info(str_repeat('é', 5000)) ?? 'hello');
+
+    $this->get('/hello')->assertOk();
+
+    expect(recordsOf($this->directory, 'log')[0]['message'])->toBe(str_repeat('é', 4096));
+});
+
+it('does not record what the package logs itself', function (): void {
+    mkdir("{$this->directory}/spool");
+    touch("{$this->directory}/spool/batches");
+    Route::get('/hello', fn () => 'hello');
+
+    $this->get('/hello')->assertOk();
+
+    expect($this->logLines())->toHaveCount(1)
+        ->and(recordsOf($this->directory, 'log'))->toBe([]);
+});
+
+it('never writes a bound value of a query error', function (): void {
+    Route::get('/orders', function (): string {
+        $failures = [
+            fn () => DB::select('select * from missing where a = ?', ['marker']),
+            fn () => DB::select('select ? as "a", ? as "b"', [['marker'], "marker) \n marker"]),
+        ];
+
+        foreach ($failures as $failure) {
+            try {
+                $failure();
+            } catch (Throwable $exception) {
+                report($exception);
+                Log::error("Import: {$exception->getMessage()}");
+                Log::error('Import failed', ['error' => $exception->getMessage(), 'nested' => ['cause' => $exception]]);
+                Log::error($exception->getMessage(), ['wrapped' => new RuntimeException($exception->getMessage(), previous: $exception)]);
+                Log::error((string) $exception);
+            }
+        }
+
+        return 'orders';
+    });
+
+    $this->get('/orders')->assertOk();
+
+    $logs = recordsOf($this->directory, 'log');
+
+    expect($logs)->toHaveCount(10)
+        ->and(array_column(array_slice($logs, 0, 4), 'message'))->toBe([
+            'SQLSTATE[HY000] select * from missing where a = ?',
+            'Import: SQLSTATE[HY000]',
+            'SQLSTATE[HY000] select * from missing where a = ?',
+            'SQLSTATE[HY000] select * from missing where a = ?',
+        ])
+        ->and($logs[2]['context']['nested']['cause']['message'])->toBe('SQLSTATE[HY000] select * from missing where a = ?')
+        ->and(spoolBytes($this->directory))->not->toContain('marker');
+});
+
+it('never writes the url of a failed call', function (): void {
+    Http::fake(['*' => Http::failedConnection()]);
+    Route::get('/orders', function (): string {
+        try {
+            Http::get('https://marker:marker@example.com/marker?token=marker');
+        } catch (ConnectionException $exception) {
+            report($exception);
+            Log::error("Call: {$exception->getMessage()}", ['exception' => $exception, 'text' => $exception->getMessage()]);
+        }
+
+        return 'orders';
+    });
+
+    $this->get('/orders')->assertOk();
+
+    expect(recordsOf($this->directory, 'log'))->toHaveCount(2)
+        ->and(spoolBytes($this->directory))->not->toContain('marker');
+});
+
+final class LoggingMiddleware
+{
+    public function handle(mixed $request, Closure $next): mixed
+    {
+        Log::info('Before any route.');
+
+        return $next($request);
+    }
+}

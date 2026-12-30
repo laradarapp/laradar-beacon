@@ -43,9 +43,9 @@ final class Recorder
     /**
      * One record as a line of a chunk, including its newline.
      *
-     * @param  array<string, mixed>  $record
+     * @param  array<string, mixed>|object  $record
      */
-    public static function encode(array $record): string
+    public static function encode(array|object $record): string
     {
         return json_encode($record, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)."\n";
     }
@@ -64,6 +64,14 @@ final class Recorder
     public function isRecording(): bool
     {
         return $this->kernel->requestStartedAt() instanceof Carbon;
+    }
+
+    /**
+     * What the current request is called, such as `GET /products/{product}`. Empty while no route is known.
+     */
+    public function requestName(): string
+    {
+        return $this->describe($this->currentRequest())->name();
     }
 
     /**
@@ -139,7 +147,7 @@ final class Recorder
 
             // PHP may be out of memory, so what is ready goes first and as it is.
             $this->attempt($this->write(...));
-            $this->addRequest($startedAt, Carbon::now(), $this->kernel->getApplication()->make('request'), 500);
+            $this->addRequest($startedAt, Carbon::now(), $this->currentRequest(), 500);
             $this->write();
         } catch (Throwable $fault) {
             $this->faults->report($fault);
@@ -163,11 +171,24 @@ final class Recorder
 
         $timestamp = $this->microseconds($startedAt);
 
-        $this->add('request', $timestamp, RequestRecord::of($request, $this->kernel->getApplication()->make('router'))->fields(
+        $this->add('request', $timestamp, $this->describe($request)->fields(
             // The system clock can be set back while a request runs.
             duration: max(0, $this->microseconds($endedAt) - $timestamp),
             status: $status,
         ));
+    }
+
+    /**
+     * Looked up each time, because the next request under Octane has an application of its own.
+     */
+    private function currentRequest(): Request
+    {
+        return $this->kernel->getApplication()->make('request');
+    }
+
+    private function describe(Request $request): RequestRecord
+    {
+        return RequestRecord::of($request, $this->kernel->getApplication()->make('router'));
     }
 
     /**

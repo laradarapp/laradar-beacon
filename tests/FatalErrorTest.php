@@ -39,11 +39,11 @@ it('records a request that ends in a fatal error', function (string $uri, string
 
     $records = records($this->directory);
 
-    expect(array_column($records, 'type'))->toBe(['query', 'exception', 'request'])
+    expect(array_column($records, 'type'))->toBe(['query', 'exception', 'log', 'request'])
         ->and($records[1])->toMatchArray(['handled' => false])
         ->and($records[1]['message'])->toContain($message)
-        ->and($records[2])->toMatchArray(['method' => 'GET', 'path' => $path, 'status' => 500])
-        ->and($records[2]['duration'])->toBeGreaterThan(0)
+        ->and($records[3])->toMatchArray(['method' => 'GET', 'path' => $path, 'status' => 500])
+        ->and($records[3]['duration'])->toBeGreaterThan(0)
         ->and(array_unique(array_column($records, 'execution_id')))->toHaveCount(1)
         ->and($output)->toContain('Server Error')->toBe(endFatally($this->directory, $uri, enabled: false))
         ->and($spool)->not->toBeDirectory();

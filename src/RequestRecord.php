@@ -19,6 +19,10 @@ final readonly class RequestRecord
         'GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'CONNECT', 'TRACE',
     ];
 
+    private const int MAX_DOMAIN_BYTES = 255;
+
+    private const int MAX_PATH_BYTES = 2048;
+
     /**
      * @param  string  $domain  The route's own domain pattern, or empty
      * @param  string  $path  The route pattern, or empty when no route matched
@@ -41,6 +45,14 @@ final readonly class RequestRecord
     }
 
     /**
+     * Such as `GET /products/{product}`. Empty when no route matched.
+     */
+    public function name(): string
+    {
+        return $this->path === '' ? '' : "{$this->method} {$this->path}";
+    }
+
+    /**
      * The type's own fields, in the order of the format specification.
      *
      * @param  int  $duration  Microseconds from the start until the response was ready
@@ -51,8 +63,8 @@ final readonly class RequestRecord
         return [
             'duration' => $duration,
             'method' => $this->method,
-            'domain' => $this->domain,
-            'path' => $this->path,
+            'domain' => Text::clean($this->domain, self::MAX_DOMAIN_BYTES),
+            'path' => Text::clean($this->path, self::MAX_PATH_BYTES),
             'status' => $status,
         ];
     }

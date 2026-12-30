@@ -12,6 +12,7 @@ use Illuminate\Foundation\Exceptions\Handler as ExceptionHandler;
 use Illuminate\Foundation\Http\Events\RequestHandled;
 use Illuminate\Foundation\Http\Kernel;
 use Illuminate\Http\Client\Factory as HttpFactory;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\ServiceProvider;
 use Symfony\Component\ErrorHandler\Error\FatalError;
 use Throwable;
@@ -75,6 +76,15 @@ final class BeaconServiceProvider extends ServiceProvider
 
         if (! in_array('cache_event', $ignored, true)) {
             $events->listen(array_keys(CacheRecorder::EVENTS), (new CacheRecorder($recorder, $faults))->cacheUsed(...));
+        }
+
+        if (! in_array('log', $ignored, true)) {
+            $events->listen(MessageLogged::class, (new LogRecorder(
+                $recorder,
+                $faults,
+                new Redactor($this->list('redact')),
+                config('laradar-beacon.log_level'),
+            ))->messageLogged(...));
         }
 
         $this->whenResolved(ExceptionHandlerContract::class, function (ExceptionHandlerContract $handler) use ($recorder, $faults, $user, $ignored): void {

@@ -35,7 +35,7 @@ it('records an exception that nothing caught', function (): void {
             'handled' => false,
         ])
         ->and(array_map(gettype(...), $exceptions[0]))->toBe($types)
-        ->and(records($this->directory))->toHaveCount(2);
+        ->and(array_column(records($this->directory), 'type'))->toBe(['exception', 'log', 'request']);
 });
 
 it('knows whether the application handled it', function (Closure $handle, bool $handled): void {
