@@ -27,9 +27,14 @@ use function is_string;
  */
 final class ScheduledTaskRecorder
 {
+    public const string TYPE = 'scheduled_task';
+
     private const int MAX_NAME_BYTES = 512;
 
     private const int MAX_EXPRESSION_BYTES = 255;
+
+    /** What runs the tasks that are due. */
+    private const string RUN_COMMAND = 'schedule:run';
 
     /** What Laravel runs when a background task is over. */
     private const string FINISH_COMMAND = 'schedule:finish';
@@ -58,6 +63,17 @@ final class ScheduledTaskRecorder
         private readonly TraceContext $trace,
         private readonly bool $isIgnored = false,
     ) {}
+
+    /**
+     * Whether the caller is part of a condition of a task, such as when(), which decides if the scheduler runs it.
+     */
+    public static function isChoosing(): bool
+    {
+        return array_any(
+            debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS),
+            fn (array $frame): bool => $frame['function'] === 'filtersPass' && is_a($frame['class'] ?? '', Event::class, true),
+        );
+    }
 
     public function taskStarting(ScheduledTaskStarting $event): void
     {
@@ -125,6 +141,11 @@ final class ScheduledTaskRecorder
      */
     public function commandFinished(CommandFinished $event): void
     {
+        if ($event->command === self::RUN_COMMAND) {
+            // Whatever is reported after this did not come from the last task.
+            $this->recorder->closeEnded();
+        }
+
         if ($event->command !== self::FINISH_COMMAND || $event->exitCode === 0) {
             return;
         }
@@ -177,7 +198,7 @@ final class ScheduledTaskRecorder
         if ($this->isExecution) {
             // Several tasks run in one process, which keeps its guards.
             $this->user->ignoreCurrent();
-            $this->recorder->start('scheduled_task', $this->name($task), $traceId, function (): void {
+            $this->recorder->start(self::TYPE, $this->name($task), $traceId, function (): void {
                 $this->add(self::FAILED, isTimed: true, isInterrupted: true);
             }, $executionId);
         }
@@ -213,7 +234,7 @@ final class ScheduledTaskRecorder
         $endedAt = Recorder::now();
 
         if ($outcome !== null && ! $this->isIgnored) {
-            $this->recorder->add('scheduled_task', $endedAt - $duration, [
+            $this->recorder->add(self::TYPE, $endedAt - $duration, [
                 // Without one, a duration of 0 would count as a very short run.
                 ...($isTimed ? ['duration' => $duration] : []),
                 'name' => $this->name($task),

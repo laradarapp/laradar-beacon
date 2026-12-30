@@ -201,6 +201,13 @@ final class Recorder
      */
     public function isEnding(): bool
     {
+        // The application may end the report itself, and then nothing announces that the scheduler has moved on.
+        if ($this->state === self::ENDING
+            && $this->type === ScheduledTaskRecorder::TYPE
+            && ScheduledTaskRecorder::isChoosing()) {
+            $this->forget();
+        }
+
         return $this->state === self::ENDING;
     }
 
@@ -290,7 +297,7 @@ final class Recorder
     {
         // This runs for every record, so the usual case takes one comparison.
         if ($this->state !== self::RECORDING) {
-            if ($this->state === self::ENDING) {
+            if ($this->isEnding()) {
                 $this->addLate($type, $timestamp, $fields);
             }
 

@@ -172,6 +172,53 @@ it('takes nothing for a failed task once its failure was logged', function (arra
     'without log lines' => [['ignore' => 'log']],
 ]);
 
+it('takes nothing for a failed task when the application ends its report', function (Closure $filter): void {
+    $this->restartBeacon([]);
+    config(['cache.default' => 'array']);
+    useDatabaseQueue();
+    $kernel = useConsoleKernel();
+    Artisan::command('orders:inner', fn () => Log::error('From the filter'));
+    app(ExceptionHandler::class)->reportable(function (DomainException $exception): void {
+        Log::warning('Told somebody');
+    })->stop();
+    Schedule::call(fn () => throw new DomainException('Out of stock'))->everyMinute()->name('first');
+    Schedule::call(fn () => null)->everyMinute()->name('second')->when(function () use ($filter): bool {
+        $filter();
+
+        return true;
+    });
+
+    $kernel->handle(new StringInput('schedule:run'), new BufferedOutput);
+
+    $first = recordsOf($this->directory, 'scheduled_task')[0];
+    $ofFirst = array_filter(records($this->directory), fn (array $record): bool => $record['execution_id'] === $first['execution_id']);
+
+    expect($first)->toMatchArray(['name' => 'first', 'outcome' => 'failed'])
+        ->and(array_column($ofFirst, 'message'))->toBe(['Out of stock', 'Told somebody'])
+        ->and(array_column(recordsOf($this->directory, 'scheduled_task'), 'name'))->toBe(['first', 'second'])
+        ->and(implode('', $this->logLines()))->toContain('From the filter');
+})->with([
+    'a log line' => [fn () => Log::error('From the filter')],
+    'an exception' => [fn () => report(new LogicException('From the filter'))],
+    'a command' => [fn () => Artisan::call('orders:inner')],
+]);
+
+it('takes nothing for a failed task once the scheduler is done', function (): void {
+    $this->restartBeacon([]);
+    config(['cache.default' => 'array']);
+    $kernel = useConsoleKernel();
+    app(ExceptionHandler::class)->reportable(fn (DomainException $exception): bool => false);
+    Schedule::call(fn () => throw new DomainException('Out of stock'))->everyMinute();
+    Schedule::call(fn () => null)->everyMinute()->when(fn () => throw new LogicException('From the filter'));
+
+    // The kernel reports what the condition threw.
+    $kernel->handle(new StringInput('schedule:run'), new BufferedOutput);
+
+    expect(array_column(recordsOf($this->directory, 'exception'), 'message'))->toBe(['Out of stock'])
+        ->and(recordsOf($this->directory, 'log'))->toBe([])
+        ->and(implode('', $this->logLines()))->toContain('From the filter');
+});
+
 it('records tasks that another execution runs as part of it', function (): void {
     $this->restartBeacon([]);
     config(['cache.default' => 'array']);
