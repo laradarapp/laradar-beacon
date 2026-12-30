@@ -138,7 +138,7 @@ it('gives the same answer for a name it remembers', function (): void {
 
     expect($redactor->redact($context))->toBe($expected)
         ->and($redactor->redact($context))->toBe($expected)
-        ->and(rememberedNames($redactor))->toBe(['Token' => true, 'IBAN' => true, 'token' => true, 'user' => false]);
+        ->and(rememberedNames($redactor))->toBe(['Token' => true, 'IBAN' => true, 'user' => false, 'token' => true]);
 
     $redactor->forget();
 
@@ -163,6 +163,8 @@ it('counts each context by itself', function (): void {
     $redactor->redact(['text' => str_repeat('x', 100_000)]);
 
     expect($redactor->bytes())->toBeGreaterThan(100_000)
+        ->and($redactor->redact(['token' => 'marker', 'a' => ['b']]))->toBe(['token' => '[redacted]', 'a' => ['b']])
+        ->and($redactor->bytes())->toBeLessThanOrEqual(strlen('{"token":"[redacted]","a":["b"]}'))
         ->and($redactor->redact(['text' => 'x']))->toBe(['text' => 'x'])
         ->and($redactor->bytes())->toBe(strlen('{"text":"x"}'));
 });

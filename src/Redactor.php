@@ -130,41 +130,55 @@ final class Redactor
         $redacted = [];
 
         foreach ($context as $key => $value) {
-            // Text comes with quotes, a name with a colon as well, and each value with a comma.
-            $this->bytes += (is_int($key) ? 1 : strlen($key) + 4) + (is_string($value) ? strlen($value) + 2 : 1);
+            $name = $key;
+            $isSecret = false;
+
+            // A name comes with quotes and a colon, text with quotes, and each value with a comma.
+            $this->bytes += is_int($key) ? 1 : strlen($key) + 4;
+
+            if ($this->bytes <= self::MAX_BYTES && ! is_int($key)) {
+                $isSecret = $this->remembered[$key] ?? null;
+
+                if ($isSecret === null) {
+                    [$name, $isSecret] = $this->judge($key);
+                }
+            }
+
+            $this->bytes += match (true) {
+                $isSecret => strlen('"[redacted]"'),
+                is_string($value) => strlen($value) + 2,
+                default => 1,
+            };
 
             if ($this->bytes > self::MAX_BYTES) {
                 break;
             }
 
-            if (is_int($key)) {
-                $redacted[$key] = $this->value($value, $depth);
-
-                continue;
-            }
-
-            $isSecret = $this->remembered[$key] ?? null;
-
-            if ($isSecret !== null) {
-                $redacted[$key] = $isSecret ? '[redacted]' : $this->value($value, $depth);
-
-                continue;
-            }
-
-            $name = Text::clean($key);
-            $isSecret = $this->isSecret($name) || $name !== $key && $this->isSecret(mb_scrub($key, 'UTF-8'));
             $redacted[$name] = $isSecret ? '[redacted]' : $this->value($value, $depth);
-
-            // Only a name that is recorded as it is, whatever the base path, so that the answer depends on it alone.
-            if ($name === $key
-                && strlen($key) <= self::MAX_REMEMBERED_BYTES
-                && count($this->remembered) < self::MAX_REMEMBERED
-                && ! str_contains($key, '/')) {
-                $this->remembered[$key] = $isSecret;
-            }
         }
 
         return $redacted;
+    }
+
+    /**
+     * How a name is recorded, and whether it is secret.
+     *
+     * @return array{string, bool}
+     */
+    private function judge(string $key): array
+    {
+        $name = Text::clean($key);
+        $isSecret = $this->isSecret($name) || $name !== $key && $this->isSecret(mb_scrub($key, 'UTF-8'));
+
+        // Only a name that is recorded as it is, whatever the base path, so that the answer depends on it alone.
+        if ($name === $key
+            && strlen($key) <= self::MAX_REMEMBERED_BYTES
+            && count($this->remembered) < self::MAX_REMEMBERED
+            && ! str_contains($key, '/')) {
+            $this->remembered[$key] = $isSecret;
+        }
+
+        return [$name, $isSecret];
     }
 
     /**

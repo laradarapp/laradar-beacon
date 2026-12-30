@@ -115,6 +115,17 @@ it('takes a context of any size without harm to the request', function (): void 
         ->and(records($this->directory)[0]['context']['bytes'])->toBeGreaterThan(65_536);
 });
 
+it('does not count the value of a secret key', function (mixed $secret): void {
+    Route::get('/hello', fn () => Log::info('A line.', ['password' => $secret, 'nested' => ['password' => $secret]]) ?? 'hello');
+
+    $this->get('/hello')->assertOk();
+
+    expect(recordsOf($this->directory, 'log')[0]['context'])->toBe(['password' => '[redacted]', 'nested' => ['password' => '[redacted]']]);
+})->with([
+    'text' => [str_repeat('x', 70_000)],
+    'an array' => [array_fill(0, 40_000, 'x')],
+]);
+
 it('spends little on a large context', function (Closure $context): void {
     $context = $context();
     $added = [];
