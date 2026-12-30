@@ -6,6 +6,9 @@ declare(strict_types=1);
  * Measures what recording adds to a request, against the budget in tests/benchmark.md:
  *
  *     php benchmark.php
+ *     php benchmark.php p99
+ *
+ * The second gives the 99th percentile of the time after the response instead, over 2,000 requests of 100 records.
  *
  * It exits with 1 when something is over budget. Each figure is the median of five runs. In a run, one process
  * with the package off and one with it on handle the same requests, and the figure is the difference.
@@ -27,6 +30,10 @@ require __DIR__.'/../vendor/autoload.php';
 const RUNS = 5;
 const WARM_UPS = 20;
 const REQUESTS = 60;
+
+/** For the 99th percentile, and what it may be in ms. */
+const P99_REQUESTS = 2000;
+const P99_BUDGET = 2.0;
 
 /** The rows in the context of the only log line of the shape that is about them. */
 const CONTEXT_ROWS = 200_000;
@@ -74,11 +81,21 @@ function median(array $values): float
 }
 
 /**
+ * @param  list<float|int>  $values
+ */
+function percentile99(array $values): float
+{
+    sort($values);
+
+    return (float) $values[(int) ceil(count($values) * 0.99) - 1];
+}
+
+/**
  * Handle the requests of one shape in this process, and give the medians of their figures.
  *
  * @return array<string, float>
  */
-function measureShape(string $base, string $shape): array
+function measureShape(string $base, string $shape, int $requests): array
 {
     [$events, $sqlBytes] = SHAPES[$shape];
     $findsWrite = str_starts_with($shape, 'write');
@@ -136,7 +153,7 @@ function measureShape(string $base, string $shape): array
     $kernel = $app->make(Kernel::class);
     $figures = [];
 
-    for ($number = 0; $number < WARM_UPS + REQUESTS; $number++) {
+    for ($number = 0; $number < WARM_UPS + $requests; $number++) {
         array_map(unlink(...), glob("{$ready}/*"));
         $request = Request::create('/items/7');
         $write = null;
@@ -164,7 +181,7 @@ function measureShape(string $base, string $shape): array
         }
     }
 
-    return array_map(median(...), $figures);
+    return [...array_map(median(...), $figures), 'p99' => percentile99($figures['after'])];
 }
 
 /**
@@ -172,7 +189,7 @@ function measureShape(string $base, string $shape): array
  *
  * @return array<string, float>
  */
-function measureInProcess(string $shape, bool $enabled): array
+function measureInProcess(string $shape, bool $enabled, int $requests = REQUESTS): array
 {
     $files = new Filesystem;
     $base = sys_get_temp_dir().'/laradar-beacon-benchmark-'.bin2hex(random_bytes(8));
@@ -183,7 +200,7 @@ function measureInProcess(string $shape, bool $enabled): array
 
     try {
         $process = proc_open(
-            [PHP_BINARY, '-d', 'opcache.enable_cli=1', '-d', 'opcache.jit=disable', __FILE__, $base, $shape],
+            [PHP_BINARY, '-d', 'opcache.enable_cli=1', '-d', 'opcache.jit=disable', __FILE__, $base, $shape, (string) $requests],
             [1 => ['pipe', 'w']],
             $pipes,
             env_vars: [
@@ -209,10 +226,36 @@ function measureInProcess(string $shape, bool $enabled): array
     }
 }
 
-if ($argc === 3) {
-    echo json_encode(measureShape($argv[1], $argv[2]), JSON_THROW_ON_ERROR);
+if ($argc === 4) {
+    echo json_encode(measureShape($argv[1], $argv[2], (int) $argv[3]), JSON_THROW_ON_ERROR);
 
     exit(0);
+}
+
+if (($argv[1] ?? '') === 'p99') {
+    $added = [];
+
+    for ($run = 0; $run < RUNS; $run++) {
+        $off = measureInProcess('100 records', enabled: false, requests: P99_REQUESTS);
+        $on = measureInProcess('100 records', enabled: true, requests: P99_REQUESTS);
+
+        if ((int) $on['chunks'] !== 1) {
+            throw new RuntimeException('Unexpected chunks: '.json_encode($on));
+        }
+
+        $added[] = $on['p99'] - $off['p99'];
+    }
+
+    printf(
+        "PHP %s, 100 records, 99th percentile added after the response, median of %d runs: %.3f ms, budget %.0f ms (%s)\n",
+        PHP_VERSION,
+        RUNS,
+        median($added),
+        P99_BUDGET,
+        implode(', ', array_map(fn (float $value): string => sprintf('%.3f', $value), $added)),
+    );
+
+    exit(median($added) > P99_BUDGET ? 1 : 0);
 }
 
 $differences = [];

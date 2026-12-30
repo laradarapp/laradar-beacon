@@ -14,25 +14,40 @@ of which only the event is raised, because writing such a line takes Laravel far
 
 **These are macOS figures. Linux figures are owed:** the budget is meant for a Linux server with a local disk and spare CPU.
 
-Apple M4, 10 cores, macOS, 30 December 2026. The machine was busy with other work, so times are pessimistic. The benchmark
-ran once with each PHP version, one after the other, with the load average of the last minute before and after each.
+Apple M4, 10 cores, macOS, 30 December 2026. The benchmark ran twice with each PHP version, one after the other, with the load average of the
+last minute between 4.2 and 4.9. Figures in bold are over budget.
 
-| Shape | Figure | Budget | PHP 8.3.38, load 5.3 to 5.7 | PHP 8.4.29, load 5.7 to 10.4 |
-| --- | --- | --- | --- | --- |
-| 100 records | in the request, without writes | 0.25 ms | 0.243 ms | 0.235 ms |
-| 500 records | in the request, without writes | 1 ms | **1.004 ms, over** | **1.033 ms, over** |
-| 500 ordinary records | each write during the request | 1 ms | 0.211 ms | 0.242 ms |
-| 1 MB | each write during the request | 5 ms | 0.315 ms | 0.462 ms |
-| 100 records | after the response | 0.5 ms | 0.192 ms | 0.202 ms |
-| Just under 1 MB | after the response | 5 ms | 0.332 ms | 0.582 ms |
-| Large context | in the request, without writes | 5 ms | 2.064 ms | 1.959 ms |
-| 500 records | extra peak memory | 1 MB | 0.122 MB | 0.122 MB |
-| Just under 1 MB | extra peak memory | 4 MB | 0.993 MB | 0.993 MB |
-| Large context | extra peak memory | 1 MB | 0.849 MB | 0.849 MB |
+| Shape | Figure | Budget | PHP 8.3.38 | PHP 8.4.29 | PHP 8.3.38 | PHP 8.4.29 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 100 records | in the request, without writes | 0.25 ms | **0.272** | 0.238 | **0.250** | 0.234 |
+| 500 records | in the request, without writes | 1 ms | **1.183** | **1.428** | **1.076** | **1.035** |
+| 500 ordinary records | each write during the request | 1 ms | 0.210 | 0.215 | 0.204 | 0.188 |
+| 1 MB | each write during the request | 5 ms | 0.263 | 0.328 | 0.305 | 0.285 |
+| 100 records | after the response | 0.5 ms | 0.194 | 0.204 | 0.195 | 0.178 |
+| Just under 1 MB | after the response | 5 ms | 0.299 | 0.374 | 0.339 | 0.318 |
+| Large context | in the request, without writes | 5 ms | 2.028 | 1.999 | 2.042 | 1.967 |
+| 500 records | extra peak memory | 1 MB | 0.123 | 0.123 | 0.123 | 0.123 |
+| Just under 1 MB | extra peak memory | 4 MB | 0.993 | 0.993 | 0.993 | 0.993 |
+| Large context | extra peak memory | 1 MB | 0.850 | 0.850 | 0.850 | 0.850 |
 
-**For 500 records the time in the request is over budget,** and earlier runs of nearly the same code gave 0.98 to 1.18 ms. Undisturbed
-measurements lie between 0.96 and 1.24 ms, so on this machine the noise is larger than the distance to the budget. In both runs some
-measurements were disturbed by other work, by up to 44 ms.
+**For 500 records the time in the request is over budget,** as it was before jobs, commands, tasks, mail and notifications were recorded. For 100 records it is at its
+limit: once over, and once by less than a microsecond. The five runs behind one figure for 500 records lie up to 0.5 ms apart, so the noise is larger than the distance to the budget.
+
+## What the five-second rule costs
+
+A record that is added when the oldest one waits for more than five seconds writes them all. For that, every record reads a clock and compares it once. These are all runs
+of the benchmark before that change, after the recorder was prepared for more than requests, and after the change itself, in ms in the request, on a busy machine (load average 7 to 14).
+
+| Version | PHP | 100 records | 500 records |
+| --- | --- | --- | --- |
+| Before | 8.3 | 0.245, 0.286 | 1.170, 1.604 |
+| Before | 8.4 | 0.239, 0.237 | 1.079, 0.927 |
+| Prepared | 8.3 | 0.248, 0.218 | 1.173, 1.006 |
+| Prepared | 8.4 | 0.248, 0.232 | 1.097, 1.072 |
+| With the rule | 8.3 | 0.255, 0.235 | 1.218, 1.069 |
+| With the rule | 8.4 | 0.267, 0.222 | 0.998, 0.990 |
+
+The times do not tell them apart. In processor instructions, which the load does not disturb, the preparation saved about 5% and the rule took back up to 3%.
 
 The log lines of the benchmark all have the same context keys, which is the best case for remembering which keys are secret.
 
