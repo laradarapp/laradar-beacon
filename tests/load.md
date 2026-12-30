@@ -25,7 +25,46 @@ percentile, which `php tests/benchmark.php p99` measures in one process.
 
 **These are macOS figures. Linux and Octane figures are owed:** the budget is meant for a Linux server with a local disk and spare CPU.
 
-Apple M4, 10 cores, macOS 27.2.1, PHP 8.4.29, Apache 2.4.67, 30 December 2026. The load generator shared the machine. Load average of the last
+Commit `cca6e9c`, Apple M4, 10 cores, macOS 27.2.1, Apache 2.4.67, 30 December 2026. Measured once with each PHP version, one after the other, and recorded as it came.
+The load generator shared the machine, and **the machine was not idle:** between the runs a ClickHouse
+server of other work was seen to use most of a core, and Spotlight and `fseventsd` together three to four.
+
+**With 2 clients the cost is over budget on both endpoints and both PHP versions,** and with PHP 8.4 and 12 clients also on *events*.
+
+PHP 8.3.38. Load average of the last minute 13.5 before and 23.1 after:
+
+| | Endpoint | Clients | Requests/s off → on | Fewer | p99 off → on | Requests/s of each run |
+| --- | --- | --- | --- | --- | --- | --- |
+| 12 workers | nothing | 2 | 887 → 735 | 17.2%, **over 15%** | 3.0 → 3.8 ms | 889, 887, 865 / 736, 735, 732 |
+| 12 workers | events | 2 | 517 → 420 | 18.9%, **over 15%** | 7.3 → 9.3 ms | 517, 521, 514 / 424, 420, 411 |
+| 12 workers | nothing | 12 | 2884 → 2110 | 26.8% of 30% | 10.5 → 27.6 ms | 2884, 2924, 2868 / 2116, 2107, 2110 |
+| 12 workers | events | 12 | 1847 → 1401 | 24.1% of 30% | 20.7 → 37.9 ms | 1836, 1847, 1859 / 1422, 1401, 1401 |
+| 12 workers, nothing written | nothing | 12 | 2913 → 2475 | 15.0% | 10.0 → 15.2 ms | 2904, 2923, 2913 / 2531, 2475, 2203 |
+| 12 workers, nothing written | events | 12 | 1855 → 1425 | 23.1% | 20.7 → 35.7 ms | 1855, 1854, 1865 / 1428, 1425, 1417 |
+| 6 workers | nothing | 6 | 2047 → 1508 | 26.3% | 5.7 → 9.6 ms | 2012, 2055, 2047 / 1506, 1511, 1508 |
+| 6 workers | events | 6 | 1286 → 978 | 24.0% | 9.2 → 13.7 ms | 1286, 1277, 1291 / 978, 949, 983 |
+
+PHP 8.4.29. Load average of the last minute 22.5 before and 25.6 after:
+
+| | Endpoint | Clients | Requests/s off → on | Fewer | p99 off → on | Requests/s of each run |
+| --- | --- | --- | --- | --- | --- | --- |
+| 12 workers | nothing | 2 | 707 → 588 | 16.8%, **over 15%** | 5.7 → 5.9 ms | 933, 707, 361 / 775, 588, 404 |
+| 12 workers | events | 2 | 655 → 531 | 19.0%, **over 15%** | 4.4 → 6.8 ms | 484, 655, 656 / 423, 537, 531 |
+| 12 workers | nothing | 12 | 3050 → 2253 | 26.1% of 30% | 10.0 → 25.9 ms | 3048, 3066, 3050 / 2221, 2253, 2265 |
+| 12 workers | events | 12 | 1900 → 1265 | 33.4%, **over 30%** | 20.7 → 42.4 ms | 1560, 1900, 1960 / 1068, 1428, 1265 |
+| 12 workers, nothing written | nothing | 12 | 2678 → 2588 | 3.3% | 22.1 → 14.0 ms | 2471, 2678, 3030 / 2630, 2588, 1948 |
+| 12 workers, nothing written | events | 12 | 1712 → 1170 | 31.7% | 27.5 → 102.0 ms | 1939, 828, 1712 / 1483, 1086, 1170 |
+| 6 workers | nothing | 6 | 1142 → 1418 | -24.2% | 30.8 → 14.9 ms | 1142, 2396, 719 / 1632, 1418, 1413 |
+| 6 workers | events | 6 | 1478 → 1135 | 23.2% | 8.2 → 10.7 ms | 1486, 1453, 1478 / 1135, 907, 1142 |
+
+**The runs with PHP 8.4 were badly disturbed.** Runs of the same row lie up to three times apart, and with 6 workers and no events more requests came through with the package than
+without. The runs with PHP 8.3 lie within 5% of each other, but for one with nothing written.
+
+The 99th percentile added after the response, of 2 ms, was 0.274 ms with PHP 8.3 and 0.302 ms with PHP 8.4, at a load average of 6.5 and 5.4.
+
+## Earlier figures
+
+Before the last changes to the recorders, on the same machine with PHP 8.4.29, 30 December 2026. The load generator shared the machine. Load average of the last
 minute 18.3 before and 17.8 after, much of it from the test itself.
 
 | | Endpoint | Clients | Requests/s off → on | Fewer | p99 off → on | Requests/s of each run |
@@ -45,6 +84,8 @@ The 99th percentile added after the response was 0.270 and 0.257 ms with PHP 8.3
 20% and 27% with 12 clients. With 2 clients and no events they gave 22.8% and twice more requests with the package than without, which only shows how disturbed they were.
 
 ## Findings
+
+They rest on the earlier figures.
 
 - **It was over budget before jobs, commands, tasks, mail and notifications were recorded.** The version before them, in the same setup and nearly as quiet,
   lost 8.5% without events and 16.7% with 100, with 2 clients. A request pays about 0.1 ms more since then, whatever it does: more hooks are

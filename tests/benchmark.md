@@ -14,7 +14,32 @@ of which only the event is raised, because writing such a line takes Laravel far
 
 **These are macOS figures. Linux figures are owed:** the budget is meant for a Linux server with a local disk and spare CPU.
 
-Apple M4, 10 cores, macOS, 30 December 2026. The benchmark ran twice with each PHP version, one after the other, with the load average of the
+Commit `cca6e9c`, Apple M4, 10 cores, macOS 27.2.1, 30 December 2026. Measured once with each PHP version and recorded as it came, while other programs also used
+the machine. Load average of the last minute 3.0 before and 6.0 after PHP 8.3, then 6.0 before and 6.8 after PHP 8.4. Figures in bold are over budget.
+
+| Shape | Figure | Budget | PHP 8.3.38 | PHP 8.4.29 |
+| --- | --- | --- | --- | --- |
+| 100 records | in the request, without writes | 0.25 ms | **0.267** | **0.308** |
+| 500 records | in the request, without writes | 1 ms | **1.318** | **1.100** |
+| 500 ordinary records | each write during the request | 1 ms | 0.205 | 0.204 |
+| 1 MB | each write during the request | 5 ms | 0.284 | 0.374 |
+| 100 records | after the response | 0.5 ms | 0.195 | 0.209 |
+| Just under 1 MB | after the response | 5 ms | 0.390 | 0.378 |
+| Large context | in the request, without writes | 5 ms | 2.100 | 1.938 |
+| 500 records | extra peak memory | 1 MB | 0.123 | 0.123 |
+| Just under 1 MB | extra peak memory | 4 MB | 0.993 | 0.993 |
+| Large context | extra peak memory | 1 MB | 0.850 | 0.850 |
+
+**The time in the request is over budget for 100 and for 500 records,** with both PHP versions. Everything else is within it. The five runs behind each figure:
+
+| Shape | PHP 8.3.38 | PHP 8.4.29 |
+| --- | --- | --- |
+| 100 records | 0.267, 0.255, 0.281, 0.229, 0.289 | 0.308, 0.735, 0.226, 0.255, 0.322 |
+| 500 records | 1.107, 1.183, 1.386, 1.396, 1.318 | 1.164, 2.488, 0.990, 1.100, 1.061 |
+
+## Earlier figures
+
+Before the last changes to the recorders, on the same machine and day. The benchmark ran twice with each PHP version, one after the other, with the load average of the
 last minute between 4.2 and 4.9. Figures in bold are over budget.
 
 | Shape | Figure | Budget | PHP 8.3.38 | PHP 8.4.29 | PHP 8.3.38 | PHP 8.4.29 |
