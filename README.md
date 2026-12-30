@@ -1,8 +1,91 @@
 # laradar-beacon
 
-Records what a Laravel application does and writes it to a local spool for Laradar.
+Records what a Laravel application does and writes it to a local spool for Laradar. It never opens a network connection:
+[laradar-watcher](#the-watcher-and-the-server) ships the files to your Laradar server.
+
+It needs Laravel 13 and PHP 8.3 or later, 64-bit, on a host with a persistent disk. Laravel 12 and platforms such as Vapor are not supported.
+
+## Installation
 
 **Upgrade the Laradar server before this package.** An older server does not know the newer records and sets them aside.
+
+<!-- release: remove this line when the package is on Packagist -->
+The package is not released yet, so the command below does not find it.
+
+1. Add the package. Laravel discovers it by itself, and nothing is recorded yet.
+
+   ```bash
+   composer require laradarapp/laradar-beacon
+   ```
+
+2. [Prepare the spool](#the-spool), so that every user who needs it can write there.
+3. Switch recording on in `.env`:
+
+   ```ini
+   LARADAR_ENABLED=true
+   ```
+
+4. If you cache the configuration, run `php artisan optimize` (or `config:cache`) again. Then restart what keeps running: queue
+   workers with `php artisan queue:restart`, and Horizon or Octane if you use them.
+5. Open a page of the application. A file appears in `storage/laradar/ready`, and the watcher can take it from there.
+
+### After every update
+
+```bash
+composer update laradarapp/laradar-beacon
+php artisan optimize          # or config:cache, if you cache the configuration
+php artisan queue:restart     # and Horizon or Octane, if you use them
+```
+
+**Do not leave out the second line.** A configuration that was cached before the update lacks the settings that the update brought.
+Until it is cached again, the package uses their defaults and passes over what `.env` says about them.
+
+## The spool
+
+The package writes to `storage/laradar`. It creates the directory, with a `.gitignore` that keeps the files out of your repository.
+
+- **Keep it on a healthy local disk, never on a network disk.** The package writes a file for every recorded request, and that write
+  has no timeout. A spool disk that hangs can tie up every PHP worker and stop the whole site. `LARADAR_ENABLED=false` turns recording off.
+- **It must survive a deploy.** Usually it does, because releases share `storage`. In containers, mount a persistent volume at
+  `storage/laradar` and share it between the application, its queue workers and the watcher. Whatever was not yet sent is lost with a container that has none.
+- To use another directory, copy `config/laradar-beacon.php` from the package into the `config` directory of your application and change
+  `spool` there. That copy is the *published configuration file* mentioned below.
+
+### Permissions
+
+The user of the web server, the user of the queue workers and the user of the watcher all write to the spool. If they are not the same user,
+give them a common group and create the directory before you switch recording on. On Linux, in the directory of the application, with `www-data`, `deploy` and
+`laradar-watcher` as examples of users:
+
+```bash
+sudo groupadd laradar
+sudo usermod --append --groups laradar www-data          # web server
+sudo usermod --append --groups laradar deploy            # queue workers and scheduler
+sudo usermod --append --groups laradar laradar-watcher   # watcher
+sudo install --directory --group=laradar --mode=2775 storage/laradar
+```
+
+- Restart PHP, the queue workers and the watcher afterwards: a process learns its groups when it starts.
+- The `2` in `2775` makes everything inside belong to the same group. The package sets the modes of what it creates itself, whatever the umask.
+- All of these users must also be able to enter the directories above `storage/laradar`.
+- `laradar-watcher check` tells you whether the watcher can use the spool, once the application has written to it.
+
+### Limits
+
+Only the watcher takes files away. While it does not run, the spool grows until it reaches a limit:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `LARADAR_SPOOL_MAX_FILES` | `250000` | The most files that may wait |
+| `LARADAR_SPOOL_MAX_BYTES` | `5368709120` (5 GB) | The most bytes that may wait. Digits only: `5GB` counts as a mistake and gives the default |
+
+Recording also pauses while the disk has less than 1 GB free. That figure is not a setting.
+
+- **At a limit, new records are discarded and lost.** What is already in the spool stays, and the application runs on as usual.
+- Recording resumes by itself once there is room. The spool is counted at most once a minute, so it can pass a limit by about what one minute
+  brings, and can take as long to resume.
+- The application's log gets a warning that begins with `Laradar could not record:`, at most one a minute. The same line reports a
+  spool that cannot be written, whose records are lost too.
 
 ## Settings for what is recorded
 
@@ -33,3 +116,38 @@ Nothing is recorded unless `LARADAR_ENABLED=true`.
 - A request, job, command or task that the application ends with `exit`, `die` or `dd()` leaves no records, except those already written while it ran. That happens every 500 records or 1 MB, and when a record is added more than five seconds after the first one that waits.
 - Log lines below the application's own `LOG_LEVEL` are not recorded, whatever `LARADAR_LOG_LEVEL` says.
 - An exception is not recorded when the application stops its report first, with `reportable(...)->stop()` or with a `report()` method on the exception itself.
+
+## What is never recorded
+
+- The URL and the query string of a request, its headers and its body. A request is known by its route, such as `/products/{product}`, and an outgoing request by its host.
+- The values bound to a query, and cached values. SQL is recorded with its placeholders, and a cache event with its key.
+- The arguments and options of commands and scheduled tasks, and the content of jobs, but for the one exception above.
+- The subject, the addresses and the content of mails, and who received a notification and what it said.
+- Outgoing requests that do not go through Laravel's HTTP client, such as those made with Guzzle directly.
+
+What your code itself writes into an exception's message, a log line, the SQL of a query or a cache key is recorded with it. Of the signed-in user, the id, the name and
+the username or email address are recorded, unless `LARADAR_IGNORE` contains `user`; the id stays on requests and exceptions even then.
+
+## The watcher and the server
+
+<!-- release: add the addresses of laradar-watcher and of the Laradar guide -->
+- **laradar-watcher** runs beside the application and sends what is in the spool. Its README explains how to install it. It takes
+  `LARADAR_URL`, `LARADAR_TOKEN` and `LARADAR_SPOOL`, the full path of `storage/laradar`. The package itself needs none of the three.
+- **Laradar**, the server, stores and shows the events. Its guide covers the whole installation, and the page of an environment has its token.
+
+## Releasing
+
+Nothing here is automatic. On the commit to be released, in this order:
+
+1. `composer pre-commit` with PHP 8.3, and again with PHP 8.4.
+2. `composer benchmark` with both. The figures go into [tests/benchmark.md](tests/benchmark.md).
+3. `bash tests/load.sh "<path of php-fpm>"` on a machine that does nothing else, for both. The figures go into [tests/load.md](tests/load.md),
+   with the machine. Neither budget is raised to fit a result.
+4. `bash tests/EndToEnd/run.sh` in the repository of the server, with the commits of the server and the watcher that this release is meant to work with. **It must pass.**
+5. `git archive HEAD | tar -t` lists only `composer.json`, `LICENSE`, `README.md`, `config/` and `src/`.
+
+Publishing comes after these.
+
+## Licence
+
+MIT
