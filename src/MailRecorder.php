@@ -37,7 +37,7 @@ final readonly class MailRecorder
         try {
             $message = $event->data['message'] ?? null;
 
-            if (is_object($message)) {
+            if (is_object($message) && $this->recorder->isRecording()) {
                 $this->started[$message] = (int) hrtime(true);
             }
         } catch (Throwable $fault) {

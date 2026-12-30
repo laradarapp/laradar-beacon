@@ -27,6 +27,10 @@ final readonly class QueryRecorder
     public function queryExecuted(QueryExecuted $event): void
     {
         try {
+            if (! $this->recorder->isRecording()) {
+                return;
+            }
+
             $duration = max(0, (int) round($event->time * 1000));
 
             $this->recorder->add('query', Recorder::now() - $duration, [

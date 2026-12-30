@@ -81,6 +81,10 @@ final readonly class OutgoingRequestRecorder
     private function finished(RequestInterface $request, int $startedAt, mixed $outcome): void
     {
         try {
+            if (! $this->recorder->isRecording()) {
+                return;
+            }
+
             $duration = intdiv(hrtime(true) - $startedAt, 1000);
 
             $this->recorder->add('outgoing_request', Recorder::now() - $duration, [

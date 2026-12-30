@@ -205,12 +205,13 @@ final class Recorder
     }
 
     /**
-     * Whether an exception or a log line would be taken now.
+     * Whether a record would be taken now. While an execution is ending, only an exception or a log line would.
      */
     public function isRecording(): bool
     {
-        return $this->isRunning() && $this->state === self::RECORDING
-            || $this->state === self::ENDING && $this->executionId !== '';
+        return $this->isEnding()
+            ? $this->executionId !== ''
+            : $this->isRunning() && $this->state === self::RECORDING;
     }
 
     /**

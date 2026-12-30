@@ -37,7 +37,9 @@ final readonly class NotificationRecorder
     public function notificationSending(NotificationSending $event): void
     {
         try {
-            $this->started[$event->notification] = (int) hrtime(true);
+            if ($this->recorder->isRecording()) {
+                $this->started[$event->notification] = (int) hrtime(true);
+            }
         } catch (Throwable $fault) {
             $this->faults->report($fault);
         }

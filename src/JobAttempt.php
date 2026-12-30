@@ -11,13 +11,14 @@ final class JobAttempt
 {
     public ?string $outcome = null;
 
+    /** @var array{job_id: string, class: string, queue: string}|null What the record says of the job. Null when there will be none */
+    public ?array $fields = null;
+
     /**
-     * @param  array{job_id: string, class: string, queue: string}  $fields
      * @param  int  $startedAt  In nanoseconds, on the clock that is never set
      * @param  bool  $isExecution  Whether it is an execution of its own. Otherwise it is part of the one that runs it
      */
     public function __construct(
-        public readonly array $fields,
         public readonly int $startedAt,
         public readonly bool $isExecution,
     ) {}

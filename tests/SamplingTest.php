@@ -6,18 +6,27 @@ use Illuminate\Auth\GenericUser;
 use Illuminate\Console\Events\ScheduledBackgroundTaskFinished;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Notifications\Messages\MailMessage;
+use Illuminate\Notifications\Notification as BaseNotification;
+use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Queue\WorkerOptions;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schedule;
 use Laradar\Beacon\FaultLog;
 use Laradar\Beacon\Recorder;
 use Laradar\Beacon\Redactor;
+use Laradar\Beacon\Tests\Fakes;
+use Laradar\Beacon\Text;
 use Symfony\Component\Console\Input\StringInput;
 use Symfony\Component\Console\Output\BufferedOutput;
 
@@ -38,6 +47,19 @@ final class BusyJob
         doEverything();
 
         throw new DomainException('Out of stock');
+    }
+}
+
+final class SampledNotification extends BaseNotification
+{
+    public function via(): string
+    {
+        return 'mail';
+    }
+
+    public function toMail(): MailMessage
+    {
+        return (new MailMessage)->line('A message.');
     }
 }
 
@@ -127,6 +149,59 @@ it('does not start anew when reporting a sampled-out job runs another', function
 
     expect("{$this->directory}/spool")->not->toBeDirectory();
 });
+
+it('works nothing out for what is sampled out', function (string $type): void {
+    $this->restartBeacon(["sample_{$type}" => 0]);
+    config(['cache.default' => 'array', 'mail.default' => 'array']);
+    useDatabaseQueue();
+    Http::fake(['*' => 'ok']);
+    $asked = 0;
+
+    // Every record has the time, and the clock is only asked for that.
+    $work = function () use (&$asked): void {
+        Fakes::$clock = function () use (&$asked): void {
+            $asked++;
+        };
+        doEverything();
+        Cache::get('products');
+        Http::get('https://example.com/');
+        Notification::route('mail', 'zoe@example.com')->notifyNow(new SampledNotification);
+        Fakes::$clock = null;
+    };
+
+    if ($type === 'requests') {
+        useConsoleKernel();
+        Artisan::command('orders:inner', fn () => null);
+        Route::get('/orders', $work);
+        $this->get('/orders')->assertOk();
+    } else {
+        $kernel = useConsoleKernel();
+        Artisan::command('orders:inner', fn () => null);
+        Artisan::command('orders:export', $work);
+        $kernel->handle(new StringInput('orders:export'), new BufferedOutput);
+    }
+
+    expect($asked)->toBe(0)
+        // The line, the exception, and nothing about a fault of ours. The rest is a trace.
+        ->and(preg_grep('/^\[\d{4}-/', $this->logLines()))->toHaveCount(2)
+        ->and("{$this->directory}/spool")->not->toBeDirectory();
+})->with(['requests', 'commands']);
+
+it('does not name a job that is sampled out', function (int $rate, string $text): void {
+    $this->restartBeacon(['sample_jobs' => $rate]);
+    useDatabaseQueue();
+    Queue::push(new SampledJob);
+    DB::table('jobs')->update(['payload' => str_replace('"displayName":"SampledJob"', '"displayName":"import"', DB::table('jobs')->value('payload'))]);
+    $duringTheJob = null;
+    Event::listen(JobProcessing::class, function () use (&$duringTheJob): void {
+        $duringTheJob = Text::clean('import');
+    });
+
+    app('queue.worker')->runNextJob('database', 'default', new WorkerOptions(sleep: 0));
+
+    // Once its names are worked out, no text has the other one.
+    expect($duringTheJob)->toBe($text);
+})->with([[0, 'import'], [1, 'SampledJob']]);
 
 it('does not read the user of what is sampled out', function (): void {
     $this->restartBeacon(['sample_requests' => 0]);

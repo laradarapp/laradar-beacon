@@ -57,6 +57,10 @@ final class JobRecorder
     public function jobQueued(JobQueued $event): void
     {
         try {
+            if (! $this->recorder->isRecording()) {
+                return;
+            }
+
             $this->recorder->add('queued_job', Recorder::now(), $this->fields($event->payload(), $event->connectionName, $event->queue));
         } catch (Throwable $fault) {
             $this->faults->report($fault);
@@ -67,21 +71,29 @@ final class JobRecorder
     {
         try {
             $job = $event->job;
-            $fields = $this->fields($job->payload(), $job->getConnectionName(), $job->getQueue());
             // Reporting what a job threw can run others at once, such as one that sends a notification.
             $isExecution = ! $this->recorder->isRunning() && ! ($job instanceof SyncJob && $this->recorder->isEnding());
+
+            $attempt = new JobAttempt(hrtime(true), $isExecution);
 
             if ($isExecution) {
                 // A worker keeps its guards, and with them the user of an earlier job.
                 $this->user->ignoreCurrent();
-                $this->recorder->start('job', $fields['class'], $this->trace->received());
+                $this->recorder->start('job', fn (): string => $attempt->fields['class'] ?? '', $this->trace->received());
             }
 
-            $this->attempts[$job] = new JobAttempt($fields, hrtime(true), $isExecution);
-            $displayName = $job->payload()['displayName'] ?? null;
+            $this->attempts[$job] = $attempt;
+
+            if (! $this->recorder->isRecording()) {
+                return;
+            }
+
+            $payload = $job->payload();
+            $attempt->fields = $this->fields($payload, $job->getConnectionName(), $job->getQueue());
+            $displayName = $payload['displayName'] ?? null;
 
             if (is_string($displayName)) {
-                Text::renameJob(spl_object_id($job), $displayName, $fields['class']);
+                Text::renameJob(spl_object_id($job), $displayName, $attempt->fields['class']);
             }
         } catch (Throwable $fault) {
             $this->faults->report($fault);
@@ -187,10 +199,14 @@ final class JobRecorder
 
         unset($this->attempts[$job]);
 
+        if (! $this->recorder->isRecording()) {
+            return;
+        }
+
         $duration = intdiv(hrtime(true) - $attempt->startedAt, 1000);
         $endedAt = Recorder::now();
 
-        if (! $this->isIgnored) {
+        if (! $this->isIgnored && $attempt->fields !== null) {
             $this->recorder->add('job_attempt', $endedAt - $duration, [
                 'duration' => $duration,
                 ...$attempt->fields,
