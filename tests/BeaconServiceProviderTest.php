@@ -30,7 +30,7 @@ it('is enabled by exactly true', function (mixed $value): void {
     expect(Event::hasListeners(RequestHandled::class))->toBeFalse();
 })->with([null, false, 1, '1', 'yes']);
 
-it('has nine settings, off by default and in the storage directory', function (): void {
+it('has thirteen settings, off by default and in the storage directory', function (): void {
     expect(require __DIR__.'/../config/laradar-beacon.php')->toBe([
         'enabled' => false,
         'spool' => storage_path('laradar'),
@@ -38,6 +38,10 @@ it('has nine settings, off by default and in the storage directory', function ()
         'max_bytes' => 5_368_709_120,
         'log_level' => 'debug',
         'ignore' => '',
+        'sample_requests' => 1,
+        'sample_jobs' => 1,
+        'sample_commands' => 1,
+        'sample_scheduled_tasks' => 1,
         'redact' => '',
         'user_name_attribute' => 'name',
         'user_username_attribute' => '',
@@ -55,6 +59,10 @@ it('takes what is recorded from the environment', function (string $variable, st
 })->with([
     ['LARADAR_LOG_LEVEL', 'log_level'],
     ['LARADAR_IGNORE', 'ignore'],
+    ['LARADAR_SAMPLE_REQUESTS', 'sample_requests'],
+    ['LARADAR_SAMPLE_JOBS', 'sample_jobs'],
+    ['LARADAR_SAMPLE_COMMANDS', 'sample_commands'],
+    ['LARADAR_SAMPLE_SCHEDULED_TASKS', 'sample_scheduled_tasks'],
     ['LARADAR_REDACT', 'redact'],
     ['LARADAR_USER_NAME_ATTRIBUTE', 'user_name_attribute'],
     ['LARADAR_USER_USERNAME_ATTRIBUTE', 'user_username_attribute'],

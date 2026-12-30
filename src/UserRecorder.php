@@ -52,7 +52,8 @@ final class UserRecorder
      */
     public function add(int $endedAt, bool $afterFatalError = false): void
     {
-        $fields = $this->isIgnored ? null : $this->recorder->quietly(fn (): ?array => $this->fields($afterFatalError));
+        // Reading a user for nothing could make a query.
+        $fields = $this->isIgnored || ! $this->recorder->isRecording() ? null : $this->recorder->quietly(fn (): ?array => $this->fields($afterFatalError));
 
         if ($fields !== null) {
             $this->recorder->add('user', $endedAt, $fields);

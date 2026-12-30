@@ -121,6 +121,14 @@ function useDatabaseQueue(): void
 }
 
 /**
+ * The trace id in the payload of a queued job.
+ */
+function tracedId(string $payload): string
+{
+    return unserialize(json_decode($payload, true)['illuminate:log:context']['hidden']['laradar_trace_id']);
+}
+
+/**
  * Everything in the spool, file names included, as raw bytes.
  */
 function spoolBytes(string $directory): string

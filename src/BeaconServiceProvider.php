@@ -91,7 +91,12 @@ final class BeaconServiceProvider extends ServiceProvider
         $faults = new FaultLog(config('laradar-beacon.spool'));
         $ignored = $this->list('ignore');
         $redactor = new Redactor($this->list('redact'));
-        $recorder = new Recorder($this->spoolWriter(), $faults, $redactor);
+        $recorder = new Recorder($this->spoolWriter(), $faults, $redactor, [
+            Recorder::REQUEST => $this->rate('sample_requests'),
+            'job' => $this->rate('sample_jobs'),
+            'command' => $this->rate('sample_commands'),
+            'scheduled_task' => $this->rate('sample_scheduled_tasks'),
+        ]);
         $user = $this->userRecorder($recorder, $faults, isIgnored: in_array('user', $ignored, true));
 
         $events = $this->app->make('events');
@@ -227,6 +232,16 @@ final class BeaconServiceProvider extends ServiceProvider
             is_string($username) ? $username : '',
             $isIgnored,
         );
+    }
+
+    /**
+     * A share from 0 to 1. Anything else is a mistake, which must not lose records.
+     */
+    private function rate(string $setting): float
+    {
+        $rate = config("laradar-beacon.{$setting}");
+
+        return is_numeric($rate) && $rate >= 0 && $rate <= 1 ? (float) $rate : 1.0;
     }
 
     /**

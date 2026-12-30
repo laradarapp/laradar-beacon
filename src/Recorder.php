@@ -11,6 +11,7 @@ use Throwable;
 use function in_array;
 use function is_string;
 use function json_encode;
+use function random_int;
 use function strlen;
 use function substr;
 
@@ -36,6 +37,9 @@ final class Recorder
     /** The package itself is reading something of the application. */
     private const int READING = 2;
 
+    /** An execution runs of which nothing is recorded. */
+    private const int SAMPLED_OUT = 4;
+
     /** What is taken while an execution is ending. */
     private const array LATE_TYPES = ['exception', 'log'];
 
@@ -50,6 +54,9 @@ final class Recorder
 
     /** The same once the first record that waits is older than this when another is added. */
     private const int MAX_WAIT_NANOSECONDS = 5_000_000_000;
+
+    /** How finely a share of executions can be given. */
+    private const int RATE_STEPS = 1_000_000;
 
     private int $state = self::IDLE;
 
@@ -73,6 +80,7 @@ final class Recorder
 
     private string $traceId = '';
 
+    /** Empty when nothing of the execution is recorded. */
     private string $executionId = '';
 
     /** The records that wait to be written, one per line. */
@@ -86,10 +94,14 @@ final class Recorder
 
     private bool $endedFatally = false;
 
+    /**
+     * @param  array<string, float>  $rates  The share of executions of each type that are recorded, from 0 to 1. All of them unless given
+     */
     public function __construct(
         private readonly SpoolWriter $spool,
         private readonly FaultLog $faults,
         private readonly Redactor $redactor,
+        private readonly array $rates = [],
     ) {}
 
     /**
@@ -146,6 +158,9 @@ final class Recorder
     /**
      * Start an execution. Only call this when none is running.
      *
+     * Whether it is recorded is decided here, once and for everything in it. If not, it runs like any other, so that
+     * what it does starts no execution of its own, and still has a trace for the work it causes elsewhere.
+     *
      * @param  string  $type  The type of its own record
      * @param  string|Closure(): string  $name  What it is called, or what finds that out, which gives nothing while it is unknown
      * @param  string|null  $traceId  A new one unless given
@@ -160,8 +175,13 @@ final class Recorder
         $this->name = $name;
         $this->ended = $ended;
         $this->traceId = $traceId ?? Uuid::uuid7()->toString();
-        $this->executionId = $executionId ?? Uuid::uuid7()->toString();
-        $this->state = self::RECORDING;
+
+        if ($this->isChosen($type)) {
+            $this->executionId = $executionId ?? Uuid::uuid7()->toString();
+            $this->state = self::RECORDING;
+        } else {
+            $this->state = self::SAMPLED_OUT;
+        }
     }
 
     /**
@@ -189,7 +209,8 @@ final class Recorder
      */
     public function isRecording(): bool
     {
-        return $this->isRunning() && $this->state === self::RECORDING || $this->state === self::ENDING;
+        return $this->isRunning() && $this->state === self::RECORDING
+            || $this->state === self::ENDING && $this->executionId !== '';
     }
 
     /**
@@ -301,7 +322,7 @@ final class Recorder
     {
         $this->attempt(fn () => $this->write(mayMeasure: true));
 
-        if ($mayReport && $this->state === self::RECORDING) {
+        if ($mayReport && in_array($this->state, [self::RECORDING, self::SAMPLED_OUT], true)) {
             $this->state = self::ENDING;
         } else {
             $this->forget();
@@ -401,13 +422,23 @@ final class Recorder
     }
 
     /**
+     * PHP's other random numbers can be seeded, and drawing one would change those that the application gets.
+     */
+    private function isChosen(string $type): bool
+    {
+        $rate = $this->rates[$type] ?? 1.0;
+
+        return $rate >= 1.0 || $rate > 0.0 && random_int(1, self::RATE_STEPS) <= $rate * self::RATE_STEPS;
+    }
+
+    /**
      * Take what Laravel reports once an execution is over.
      *
      * @param  array<string, mixed>|string  $fields
      */
     private function addLate(string $type, int $timestamp, array|string $fields): void
     {
-        if (in_array($type, self::LATE_TYPES, true)) {
+        if ($this->executionId !== '' && in_array($type, self::LATE_TYPES, true)) {
             $this->lines = self::line($type, $timestamp, $this->traceId, $this->executionId, $fields);
             $this->write(mayMeasure: true);
         }

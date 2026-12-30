@@ -76,11 +76,3 @@ it('takes over nothing but an id', function (mixed $received, bool $isTaken): vo
     'a list' => [['01a2c150-1c40-7a52-8f03-6b1e94d7c2a8'], false],
     'nothing' => [null, false],
 ]);
-
-/**
- * The trace id in the payload of a queued job.
- */
-function tracedId(string $payload): string
-{
-    return unserialize(json_decode($payload, true)['illuminate:log:context']['hidden']['laradar_trace_id']);
-}

@@ -36,6 +36,15 @@ return [
     'ignore' => env('LARADAR_IGNORE', ''),
 
     /*
+     * The share of requests, queued jobs, commands and scheduled tasks that are recorded, each from 0 to 1.
+     * Of the others nothing at all is recorded, exceptions included. Anything else counts as 1.
+     */
+    'sample_requests' => env('LARADAR_SAMPLE_REQUESTS', 1),
+    'sample_jobs' => env('LARADAR_SAMPLE_JOBS', 1),
+    'sample_commands' => env('LARADAR_SAMPLE_COMMANDS', 1),
+    'sample_scheduled_tasks' => env('LARADAR_SAMPLE_SCHEDULED_TASKS', 1),
+
+    /*
      * More names of secret keys, separated by commas. In the context of a log line, the value of every key
      * whose name contains one of them is replaced. Common names such as password and token always count.
      */
