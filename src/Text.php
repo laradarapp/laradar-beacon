@@ -41,7 +41,8 @@ final class Text
     }
 
     /**
-     * Valid UTF-8 without database values, URLs, the path of a request or the body of a response, of at most this many bytes.
+     * Valid UTF-8 without database values, URLs, the path of a request, the body of a response or the source code
+     * of a cached route, of at most this many bytes.
      *
      * For what names or groups something, such as a cache key, SQL or the pattern of a route. These keep what looks
      * like the base path: `/app` is where many containers keep the application, and as well the start of a route.
@@ -57,7 +58,7 @@ final class Text
             return $text;
         }
 
-        return self::cut(self::withoutUrls(self::withoutDatabaseValues(self::withoutResponseBody(self::withoutRequestPath($text)))), $maxBytes);
+        return self::cut(self::withoutUrls(self::withoutDatabaseValues(self::withoutSourceCode(self::withoutResponseBody(self::withoutRequestPath($text))))), $maxBytes);
     }
 
     /**
@@ -102,6 +103,17 @@ final class Text
     private static function withoutResponseBody(string $text): string
     {
         return (string) preg_replace('/(HTTP request returned status code \d++:).*/s', '$1', $text, 1);
+    }
+
+    /**
+     * Once routes are cached, the file of a closure is named after its whole source code. PHP quotes that name in
+     * messages and traces, and there is no telling where it ends.
+     *
+     * This has no sign of its own: the name has slashes, and all text with a slash gets here.
+     */
+    private static function withoutSourceCode(string $text): string
+    {
+        return (string) preg_replace('/(laravel-serializable-closure:).*/s', '$1', $text, 1);
     }
 
     /**

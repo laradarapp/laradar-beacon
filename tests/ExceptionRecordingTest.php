@@ -9,6 +9,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Illuminate\View\ViewException;
 use Laravel\SerializableClosure\SerializableClosure;
@@ -222,6 +223,43 @@ it('never writes the source code of a cached route', function (): void {
     // The next frame outside vendor/ is this test, where an application has its entry script.
     expect(array_column(recordsOf($this->directory, 'exception'), 'file'))
         ->toBe(['ExceptionRecordingTest.php', 'ExceptionRecordingTest.php', 'app/Orders.php'])
+        ->and(spoolBytes($this->directory))->not->toContain('marker');
+});
+
+it('never writes source code that a message quotes', function (): void {
+    Route::get('/orders', unserialize(serialize(SerializableClosure::unsigned(function (): string {
+        $unused = 'marker  marker';
+
+        try {
+            (function (int $id): void {})('x');
+        } catch (TypeError $error) {
+            report($error);
+            Log::error($error->getMessage(), [
+                'text' => "Failed: {$error->getMessage()}",
+                'json' => json_encode([$error->getMessage()]),
+                'trace' => $error->getTraceAsString(),
+                'exception' => $error,
+            ]);
+            Log::error((string) $error);
+        }
+
+        return 'orders';
+    })))->getClosure());
+
+    $this->get('/orders')->assertOk();
+
+    expect(recordsOf($this->directory, 'exception')[0]['message'])->toEndWith('laravel-serializable-closure:')
+        ->and(recordsOf($this->directory, 'log'))->toHaveCount(3)
+        ->and(recordsOf($this->directory, 'log')[1]['context']['trace'])->toEndWith('laravel-serializable-closure:')
+        ->and(spoolBytes($this->directory))->not->toContain('marker')->not->toContain('unused');
+});
+
+it('never writes the source code of a deprecated line', function (): void {
+    $output = endFatally($this->directory, '/deprecated', environment: ['LOG_DEPRECATIONS_CHANNEL' => 'single']);
+    rename("{$this->directory}/application/storage/laradar", "{$this->directory}/spool");
+
+    expect($output)->toBe('deprecated')
+        ->and(array_column(recordsOf($this->directory, 'log'), 'message'))->toBe(['Old. in laravel-serializable-closure:'])
         ->and(spoolBytes($this->directory))->not->toContain('marker');
 });
 

@@ -21,6 +21,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Session;
 use Laradar\Beacon\BeaconServiceProvider;
+use Laravel\SerializableClosure\SerializableClosure;
 
 require __DIR__.'/../vendor/autoload.php';
 require __DIR__.'/functions.php';
@@ -55,6 +56,14 @@ Application::configure($base)
         });
 
         Route::get('/hello', fn () => 'hello');
+
+        // As after `route:cache`.
+        Route::get('/deprecated', unserialize(serialize(SerializableClosure::unsigned(function (): string {
+            $unused = 'marker';
+            trigger_error('Old.', E_USER_DEPRECATED);
+
+            return 'deprecated';
+        })))->getClosure());
 
         Route::get('/large-context', function (): string {
             $rows = [];
