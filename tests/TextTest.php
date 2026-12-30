@@ -6,6 +6,8 @@ use GuzzleHttp\Psr7\Response;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response as ClientResponse;
+use Illuminate\Queue\Jobs\SyncJob;
+use Illuminate\Queue\MaxAttemptsExceededException;
 use Illuminate\Support\Facades\DB;
 use Laradar\Beacon\Text;
 use Symfony\Component\Console\Exception\CommandNotFoundException;
@@ -174,6 +176,16 @@ it('says nothing of what was typed for a command', function (Closure $wrap): voi
     'itself' => [fn (Throwable $error) => $error],
     'as the cause' => [fn (Throwable $error) => new LogicException('Failed: '.$error->getMessage(), previous: new DomainException('marker', previous: $error))],
 ]);
+
+it('rebuilds the message of a job that was attempted too often', function (): void {
+    $payload = json_encode(['displayName' => 'marker', 'job' => 'x', 'data' => ['commandName' => 'App\Jobs\Import']]);
+    $error = MaxAttemptsExceededException::forJob(new SyncJob(app(), $payload, 'sync', 'sync'));
+
+    expect($error->getMessage())->toContain('marker')
+        ->and(Text::message($error, 100))->toBe('App\Jobs\Import has been attempted too many times.')
+        ->and(Text::message(new LogicException($error->getMessage(), previous: $error), 100))->toBe('App\Jobs\Import has been attempted too many times.')
+        ->and(Text::message(new MaxAttemptsExceededException('marker'), 100))->toBe('A job has been attempted too many times.');
+});
 
 it('keeps the values of an array bound by mistake out of a copied message', function (): void {
     try {

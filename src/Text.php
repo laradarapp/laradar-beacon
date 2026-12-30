@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Laradar\Beacon;
 
+use Illuminate\Contracts\Queue\Job;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\RequestException;
+use Illuminate\Queue\MaxAttemptsExceededException;
+use Illuminate\Queue\TimeoutExceededException;
 use Symfony\Component\Console\Exception\ExceptionInterface as ConsoleException;
 use Throwable;
 
@@ -92,18 +95,21 @@ final class Text
         return match (true) {
             $cause instanceof QueryException => self::queryMessage($cause, $maxBytes),
             $cause instanceof ConsoleException => self::CONSOLE_MESSAGE,
+            $cause instanceof MaxAttemptsExceededException => self::attemptsMessage($cause, $maxBytes),
             default => self::clean(self::ownMessage($exception), $maxBytes),
         };
     }
 
     /**
-     * What an exception is, or was caused by, whose message is rebuilt: a query error quotes the bound values, and one
-     * of Symfony's console what was typed.
+     * What an exception is, or was caused by, whose message is rebuilt: a query error quotes the bound values, one of
+     * Symfony's console what was typed, and one of the queue the job's display name, which may be a whole command line.
      */
     public static function causeToRebuild(Throwable $exception): ?Throwable
     {
         do {
-            if ($exception instanceof QueryException || $exception instanceof ConsoleException) {
+            if ($exception instanceof QueryException
+                || $exception instanceof ConsoleException
+                || $exception instanceof MaxAttemptsExceededException) {
                 return $exception;
             }
         } while (($exception = $exception->getPrevious()) instanceof Throwable);
@@ -199,6 +205,18 @@ final class Text
         $code = ($error->errorInfo[0] ?? null) ?: $error->getCode();
 
         return self::cut("SQLSTATE[{$code}] ".self::identifier($error->getSql(), $maxBytes), $maxBytes);
+    }
+
+    /**
+     * As Laravel words them, but with the name under which the job is recorded.
+     */
+    private static function attemptsMessage(MaxAttemptsExceededException $error, int $maxBytes): string
+    {
+        $class = $error->job instanceof Job ? JobName::of($error->job->payload()) : 'A job';
+
+        return self::cut($class.($error instanceof TimeoutExceededException
+            ? ' has timed out.'
+            : ' has been attempted too many times.'), $maxBytes);
     }
 
     /**

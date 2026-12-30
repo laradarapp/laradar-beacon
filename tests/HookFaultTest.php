@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 use Illuminate\Auth\GenericUser;
 use Illuminate\Foundation\Console\Kernel as ConsoleKernel;
+use Illuminate\Queue\WorkerOptions;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Route;
 use Laradar\Beacon\FaultLog;
 use Laradar\Beacon\Tests\Fakes;
@@ -78,6 +80,12 @@ it('leaves work outside a request alone when a hook fails', function (Closure $w
         Artisan::command('orders:export', fn () => $this->info('Exported') ?? 3);
 
         return [$kernel->handle(new StringInput('orders:export'), $output = new BufferedOutput), $output->fetch()];
+    }],
+    'job' => [function (): array {
+        Queue::push(fn () => throw new DomainException('Out of stock'));
+        app('queue.worker')->runNextJob('database', 'default', new WorkerOptions(sleep: 0, maxTries: 1));
+
+        return [DB::table('jobs')->count(), DB::table('failed_jobs')->count()];
     }],
 ]);
 

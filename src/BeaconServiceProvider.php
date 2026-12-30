@@ -17,6 +17,15 @@ use Illuminate\Foundation\Http\Kernel;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Log\Context\Events\ContextDehydrating;
 use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Queue\Events\JobAttempted;
+use Illuminate\Queue\Events\JobFailed;
+use Illuminate\Queue\Events\JobPopping;
+use Illuminate\Queue\Events\JobProcessed;
+use Illuminate\Queue\Events\JobProcessing;
+use Illuminate\Queue\Events\JobQueued;
+use Illuminate\Queue\Events\JobReleasedAfterException;
+use Illuminate\Queue\Events\Looping;
+use Illuminate\Queue\Events\WorkerStopping;
 use Illuminate\Support\Arr;
 use Illuminate\Support\ServiceProvider;
 use Symfony\Component\ErrorHandler\Error\FatalError;
@@ -85,6 +94,8 @@ final class BeaconServiceProvider extends ServiceProvider
         $trace = new TraceContext($recorder, $faults);
         $events->listen(ContextDehydrating::class, $trace->contextLeaving(...));
 
+        $this->recordJobs($events, new JobRecorder($recorder, $faults, $user, $trace, isIgnored: in_array('job_attempt', $ignored, true)), $ignored);
+
         if ($this->app->runningInConsole()) {
             $commands = new CommandRecorder($recorder, $faults, $user, $trace, isIgnored: in_array('command', $ignored, true));
             $events->listen(CommandStarting::class, $commands->commandStarting(...));
@@ -141,6 +152,23 @@ final class BeaconServiceProvider extends ServiceProvider
         // Handlers run when a request took longer than the threshold, and every request must count,
         // even one during which the system clock was set back.
         $kernel->whenRequestLifecycleIsLongerThan(-INF, $requests->terminated(...));
+    }
+
+    /**
+     * Any process can queue jobs, and run some of them at once.
+     *
+     * @param  list<string>  $ignored
+     */
+    private function recordJobs(Dispatcher $events, JobRecorder $jobs, array $ignored): void
+    {
+        if (! in_array('queued_job', $ignored, true)) {
+            $events->listen(JobQueued::class, $jobs->jobQueued(...));
+        }
+
+        $events->listen(JobProcessing::class, $jobs->jobStarting(...));
+        $events->listen([JobProcessed::class, JobFailed::class, JobReleasedAfterException::class], $jobs->outcomeKnown(...));
+        $events->listen(JobAttempted::class, $jobs->jobAttempted(...));
+        $events->listen([Looping::class, JobPopping::class, WorkerStopping::class], fn () => $jobs->workerMovedOn());
     }
 
     private function spoolWriter(): SpoolWriter

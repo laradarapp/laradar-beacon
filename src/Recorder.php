@@ -163,6 +163,14 @@ final class Recorder
     }
 
     /**
+     * Whether an execution is over, but Laravel may still report what ended it.
+     */
+    public function isEnding(): bool
+    {
+        return $this->state === self::ENDING;
+    }
+
+    /**
      * Whether an exception or a log line would be taken now.
      */
     public function isRecording(): bool
@@ -274,6 +282,16 @@ final class Recorder
         if ($mayReport && $this->state === self::RECORDING) {
             $this->state = self::ENDING;
         } else {
+            $this->forget();
+        }
+    }
+
+    /**
+     * Take nothing more of an execution that is over.
+     */
+    public function closeEnded(): void
+    {
+        if ($this->state === self::ENDING) {
             $this->forget();
         }
     }

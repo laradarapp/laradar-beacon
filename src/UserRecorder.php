@@ -8,6 +8,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 use Throwable;
+use WeakReference;
 
 use function is_float;
 use function is_int;
@@ -17,20 +18,32 @@ use function is_string;
  * Knows the signed-in user, but only one that the application has already looked up: asking for any other
  * could make a query. Whatever its attributes do is not recorded as the application's.
  */
-final readonly class UserRecorder
+final class UserRecorder
 {
     private const int MAX_BYTES = 255;
+
+    /** @var WeakReference<Authenticatable>|null Who was signed in before the current execution started */
+    private ?WeakReference $earlier = null;
 
     /**
      * @param  string  $usernameAttribute  Empty for the email or else the username
      */
     public function __construct(
-        private Recorder $recorder,
-        private FaultLog $faults,
-        private string $nameAttribute,
-        private string $usernameAttribute,
-        private bool $isIgnored = false,
+        private readonly Recorder $recorder,
+        private readonly FaultLog $faults,
+        private readonly string $nameAttribute,
+        private readonly string $usernameAttribute,
+        private readonly bool $isIgnored = false,
     ) {}
+
+    /**
+     * Whoever is signed in now belongs to earlier work of this process, and not to the execution that starts.
+     */
+    public function ignoreCurrent(): void
+    {
+        $user = $this->signedIn();
+        $this->earlier = $user instanceof Authenticatable ? WeakReference::create($user) : null;
+    }
 
     /**
      * Record the signed-in user of the current execution, if there is one.
@@ -86,6 +99,13 @@ final readonly class UserRecorder
     }
 
     private function user(): ?Authenticatable
+    {
+        $user = $this->signedIn();
+
+        return $user !== $this->earlier?->get() ? $user : null;
+    }
+
+    private function signedIn(): ?Authenticatable
     {
         return app()->resolved('auth') && Auth::hasResolvedGuards() && Auth::hasUser() ? Auth::user() : null;
     }

@@ -1,0 +1,348 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Bus\Batchable;
+use Illuminate\Contracts\Debug\ExceptionHandler;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Foundation\Auth\User;
+use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Queue\Events\JobAttempted;
+use Illuminate\Queue\MaxAttemptsExceededException;
+use Illuminate\Queue\WorkerOptions;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Context;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Schema;
+use Laradar\Beacon\Tests\Fakes;
+use Symfony\Component\Console\Input\StringInput;
+use Symfony\Component\Console\Output\BufferedOutput;
+
+beforeEach(function (): void {
+    useDatabaseQueue();
+    $this->enableBeacon();
+});
+
+it('records each attempt once, with its outcome', function (Closure $handle, string $outcome, bool $throws, int $attemptsBefore = 0): void {
+    dispatch(new RecordedJob($handle, tries: 2));
+    DB::table('jobs')->update(['attempts' => $attemptsBefore]);
+
+    runNextJob();
+
+    $attempts = recordsOf($this->directory, 'job_attempt');
+    $exceptions = recordsOf($this->directory, 'exception');
+
+    expect(array_column($attempts, 'outcome'))->toBe([$outcome])
+        ->and(array_column($exceptions, 'handled'))->toBe($throws ? [false] : [])
+        // Laravel reports the exception after the attempt, and it is part of it all the same.
+        ->and(array_unique(array_column(records($this->directory), 'execution_id')))->toHaveCount(1)
+        ->and(array_column(recordsOf($this->directory, 'log'), 'execution_type'))->toBe($throws ? ['job'] : []);
+})->with([
+    'processed' => [fn () => null, 'processed', false],
+    'released by itself' => [fn (RecordedJob $job) => $job->release(60), 'released', false],
+    'released after an exception' => [fn () => throw new DomainException('Out of stock'), 'released', true],
+    'failed at the last attempt' => [fn () => throw new DomainException('Out of stock'), 'failed', true, 1],
+    'failed by itself' => [fn (RecordedJob $job) => $job->fail('Out of stock'), 'failed', false],
+    'over its attempts' => [fn () => null, 'failed', true, 2],
+    'released by itself, then an exception' => [fn (RecordedJob $job) => $job->release(60) ?? throw new DomainException('Out of stock'), 'released', true],
+    'deleted by itself, then an exception' => [fn (RecordedJob $job) => $job->job->delete() ?? throw new DomainException('Out of stock'), 'failed', true],
+]);
+
+it('records the fields and types of the format', function (): void {
+    Route::get('/order', function (): string {
+        dispatch(new RecordedJob(fn () => Fakes::$elapsed += 3_000_000_000));
+
+        return 'ordered';
+    });
+
+    $this->get('/order')->assertOk();
+    runNextJob();
+
+    $queued = recordsOf($this->directory, 'queued_job')[0];
+    $attempt = recordsOf($this->directory, 'job_attempt')[0];
+    $request = recordsOf($this->directory, 'request')[0];
+
+    expect(array_map(gettype(...), $queued))->toBe(specifiedTypes('queued_job'))
+        ->and(array_map(gettype(...), $attempt))->toBe(specifiedTypes('job_attempt'))
+        ->and($queued)->toMatchArray(['class' => 'RecordedJob', 'queue' => 'default'])
+        ->and($queued['job_id'])->toBeUuid()
+        ->and(array_intersect_key($attempt, array_flip(['job_id', 'class', 'queue'])))
+        ->toBe(array_intersect_key($queued, array_flip(['job_id', 'class', 'queue'])))
+        ->and($attempt['duration'])->toBeGreaterThanOrEqual(3_000_000)->toBeLessThan(4_000_000)
+        ->and($attempt['timestamp'] + $attempt['duration'])->toBeGreaterThanOrEqual($queued['timestamp'])
+        // One trace, two executions.
+        ->and($queued['execution_id'])->toBe($request['execution_id'])->not->toBe($attempt['execution_id'])
+        ->and(array_unique([$queued['trace_id'], $request['trace_id'], $attempt['trace_id']]))->toHaveCount(1);
+});
+
+it('writes the records of a job before the worker goes on', function (): void {
+    dispatch(new RecordedJob(fn () => DB::select("select 'inside'")));
+    Event::listen(JobAttempted::class, function (): void {
+        $this->written = count(glob("{$this->directory}/spool/ready/*"));
+    });
+
+    runNextJob();
+    // As a worker does while it waits.
+    DB::select("select 'outside'");
+    Log::info('Outside');
+    report(new DomainException('Outside'));
+
+    expect($this->written)->toBe(1)
+        ->and(array_column(recordsOf($this->directory, 'query'), 'sql'))->toContain("select 'inside'")->not->toContain("select 'outside'")
+        ->and(array_column(records($this->directory), 'type'))->not->toContain('log')->not->toContain('exception');
+});
+
+it('keeps the log line of a job although reporting it ran another', function (): void {
+    dispatch(new RecordedJob(fn () => throw new DomainException('Out of stock'), tries: 1));
+    app(ExceptionHandler::class)->reportable(function (DomainException $exception): void {
+        dispatch_sync(new RecordedJob(fn () => DB::select("select 'reporting'")));
+    });
+
+    runNextJob();
+
+    $attempts = recordsOf($this->directory, 'job_attempt');
+
+    expect($attempts)->toHaveCount(1)
+        ->and(array_column(recordsOf($this->directory, 'log'), 'execution_id'))->toBe([$attempts[0]['execution_id']])
+        ->and(spoolBytes($this->directory))->not->toContain("select 'reporting'");
+});
+
+it('takes nothing for a failed job once the worker has moved on', function (): void {
+    dispatch(new RecordedJob(fn () => throw new DomainException('Out of stock'), tries: 1));
+    runNextJob();
+    // There is no other job, but the worker looked for one.
+    runNextJob();
+
+    Log::info('Outside');
+    report(new DomainException('Outside'));
+
+    expect(array_column(recordsOf($this->directory, 'exception'), 'message'))->toBe(['Out of stock'])
+        ->and(array_column(recordsOf($this->directory, 'log'), 'message'))->toBe(['Out of stock']);
+});
+
+it('shares nothing between the jobs of one worker', function (): void {
+    foreach (['alice', 'bob'] as $name) {
+        dispatch(new RecordedJob(function () use ($name): void {
+            Auth::setUser((new User)->forceFill(['id' => $name, 'name' => $name]));
+            Log::info($name);
+
+            throw new DomainException($name);
+        }));
+    }
+    dispatch(new RecordedJob(fn () => Log::info('guest')));
+    dispatch(new RecordedJob(fn () => throw new DomainException('guest')));
+
+    foreach (range(1, 4) as $ignored) {
+        runNextJob();
+    }
+
+    $executions = [];
+
+    foreach (records($this->directory) as $record) {
+        $executions[$record['execution_id']][] = $record;
+    }
+
+    [$alice, $bob, $quiet, $guest] = array_values($executions);
+    $types = fn (array $records): array => array_values(array_diff(array_column($records, 'type'), ['query']));
+
+    expect($executions)->toHaveCount(4)
+        ->and(array_unique(array_column(records($this->directory), 'trace_id')))->toHaveCount(4)
+        ->and($types($alice))->toBe(['log', 'job_attempt', 'user', 'exception', 'log'])
+        ->and(json_encode($alice))->toContain('alice')->not->toContain('bob')
+        ->and($types($bob))->toBe(['log', 'job_attempt', 'user', 'exception', 'log'])
+        ->and(json_encode($bob))->toContain('bob')->not->toContain('alice')
+        ->and($types($quiet))->toBe(['log', 'job_attempt'])
+        ->and($types($guest))->toBe(['job_attempt', 'exception', 'log'])
+        ->and(json_encode($guest))->not->toContain('bob');
+});
+
+it('records a job that runs at once as part of the request', function (string $connection, bool $throws): void {
+    Route::get('/order', function () use ($connection, $throws): string {
+        rescue(fn () => Queue::connection($connection)->push(new RecordedJob(function () use ($throws): void {
+            DB::select("select 'inside'");
+            throw_if($throws, new DomainException('Out of stock'));
+        })), report: false);
+
+        return 'ordered';
+    });
+
+    $this->get('/order')->assertOk();
+
+    $records = records($this->directory);
+
+    expect(array_column($records, 'type'))->toBe(['query', 'job_attempt', 'request'])
+        ->and($records[1])->toMatchArray(['class' => 'RecordedJob', 'queue' => 'sync', 'outcome' => $throws ? 'failed' : 'processed'])
+        ->and(array_unique(array_column($records, 'execution_id')))->toHaveCount(1);
+})->with([
+    'sync' => ['sync', false],
+    'sync, throwing' => ['sync', true],
+    'deferred' => ['deferred', false],
+]);
+
+it('records a job within a job as part of it', function (): void {
+    dispatch(new RecordedJob(fn () => dispatch_sync(new RecordedJob(fn () => DB::select("select 'inside'")))));
+
+    runNextJob();
+
+    $attempts = recordsOf($this->directory, 'job_attempt');
+
+    expect(array_column($attempts, 'queue'))->toBe(['sync', 'default'])
+        ->and(array_unique(array_column(records($this->directory), 'execution_id')))->toHaveCount(1);
+});
+
+it('keeps the trace id out of the log lines of a job', function (): void {
+    Context::add('order', 7);
+    Route::get('/order', function (): string {
+        dispatch(new RecordedJob(fn () => Log::info('Inside')));
+
+        return 'ordered';
+    });
+
+    $this->get('/order')->assertOk();
+    runNextJob();
+
+    $log = recordsOf($this->directory, 'log')[0];
+
+    expect($log)->toMatchArray(['message' => 'Inside', 'execution_type' => 'job', 'execution_name' => 'RecordedJob'])
+        ->and($log['trace_id'])->toBe(recordsOf($this->directory, 'request')[0]['trace_id'])
+        ->and($this->logLines()[0])->toContain('Inside', '{"order":7}')->not->toContain($log['trace_id']);
+});
+
+it('passes over a trace id that is none', function (): void {
+    dispatch(new RecordedJob(fn () => null));
+    $payload = json_decode(DB::table('jobs')->value('payload'), true);
+    $payload['illuminate:log:context'] = ['data' => [], 'hidden' => ['laradar_trace_id' => serialize('"}')]];
+    DB::table('jobs')->update(['payload' => json_encode($payload)]);
+
+    runNextJob();
+
+    expect(recordsOf($this->directory, 'job_attempt')[0]['trace_id'])->toBeUuid();
+});
+
+it('still records everything else when attempts are ignored', function (): void {
+    $this->restartBeacon(['ignore' => 'job_attempt, queued_job']);
+    useDatabaseQueue();
+    Route::get('/order', function (): string {
+        dispatch(new RecordedJob(fn () => DB::select("select 'inside'")));
+
+        return 'ordered';
+    });
+
+    $this->get('/order')->assertOk();
+    runNextJob();
+
+    $inside = array_values(array_filter(records($this->directory), fn (array $record): bool => ($record['sql'] ?? '') === "select 'inside'"));
+
+    expect(array_diff(array_column(records($this->directory), 'type'), ['query', 'request']))->toBe([])
+        ->and($inside)->toHaveCount(1)
+        ->and($inside[0]['execution_id'])->not->toBe(recordsOf($this->directory, 'request')[0]['execution_id']);
+});
+
+it('records no text that the application calls a job by', function (Closure $queue): void {
+    $queue();
+    // Without a run of their own, which might record the marker by its own doing.
+    DB::table('jobs')->update(['attempts' => 9]);
+
+    runNextJob(maxTries: 1);
+
+    $attempt = recordsOf($this->directory, 'job_attempt')[0];
+
+    expect($attempt['outcome'])->toBe('failed')
+        ->and(recordsOf($this->directory, 'exception')[0])->toMatchArray([
+            'class' => MaxAttemptsExceededException::class,
+            'message' => "{$attempt['class']} has been attempted too many times.",
+        ])
+        ->and(recordsOf($this->directory, 'log')[0]['message'])->toBe("{$attempt['class']} has been attempted too many times.")
+        ->and(spoolBytes($this->directory))->not->toContain('marker')
+        // The application's own log has it, so there was something to keep out.
+        ->and(implode('', $this->logLines()))->toContain('marker');
+})->with([
+    'a display name' => [fn () => dispatch(new NamedJob)],
+    'the name of a closure' => [fn () => dispatch(fn () => null)->name('marker')],
+    'the options of a command' => [fn () => Artisan::queue('orders:export marker --token=marker')],
+]);
+
+it('records only the attempts of a batch on a database queue', function (): void {
+    // Laravel inserts such jobs together and announces none of them as queued.
+    Schema::create('job_batches', function ($table): void {
+        $table->string('id')->primary();
+        $table->string('name');
+        foreach (['total_jobs', 'pending_jobs', 'failed_jobs'] as $column) {
+            $table->integer($column);
+        }
+        $table->longText('failed_job_ids');
+        $table->mediumText('options')->nullable();
+        foreach (['cancelled_at', 'created_at', 'finished_at'] as $column) {
+            $table->integer($column)->nullable();
+        }
+    });
+    config(['queue.batching.database' => 'memory']);
+    Route::get('/order', function (): string {
+        Bus::batch([new RecordedJob(fn () => null), new RecordedJob(fn () => null)])->dispatch();
+
+        return 'ordered';
+    });
+
+    $this->get('/order')->assertOk();
+    runNextJob();
+    runNextJob();
+
+    expect(recordsOf($this->directory, 'job_attempt'))->toHaveCount(2)
+        ->and(recordsOf($this->directory, 'queued_job'))->toBe([]);
+});
+
+it('records a job in the background as part of the process that runs it', function (): void {
+    $kernel = useConsoleKernel();
+    Artisan::command('invoke:closure', fn () => Queue::connection('sync')->push(new RecordedJob(fn () => null)));
+
+    $kernel->handle(new StringInput('invoke:closure'), new BufferedOutput);
+
+    expect(array_column(records($this->directory), 'type'))->toBe(['job_attempt', 'command'])
+        ->and(array_unique(array_column(records($this->directory), 'execution_id')))->toHaveCount(1);
+});
+
+/**
+ * Do what a worker does with the next job.
+ */
+function runNextJob(int $maxTries = 3): void
+{
+    app('queue.worker')->runNextJob('database', 'default', new WorkerOptions(sleep: 0, maxTries: $maxTries));
+}
+
+final class RecordedJob implements ShouldQueue
+{
+    use Batchable, Queueable;
+
+    /** @var list<Closure> Kept here, because a closure of a test cannot be serialised */
+    private static array $handlers = [];
+
+    private readonly int $handler;
+
+    public function __construct(Closure $handle, public ?int $tries = null)
+    {
+        $this->handler = array_push(self::$handlers, $handle) - 1;
+    }
+
+    public function handle(): void
+    {
+        self::$handlers[$this->handler]($this);
+    }
+}
+
+final class NamedJob implements ShouldQueue
+{
+    use Queueable;
+
+    public function displayName(): string
+    {
+        return 'import for marker';
+    }
+
+    public function handle(): void {}
+}
