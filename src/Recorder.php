@@ -174,6 +174,19 @@ final class Recorder
         }
     }
 
+    /**
+     * Start afresh. The process of a request may handle others, which must not inherit anything.
+     */
+    public function forget(): void
+    {
+        $this->traceId = null;
+        $this->executionId = null;
+        $this->lines = '';
+        $this->count = 0;
+        $this->respondedAt = null;
+        $this->endedFatally = false;
+    }
+
     private function attempt(Closure $step): void
     {
         try {
@@ -235,16 +248,6 @@ final class Recorder
         if ($lines !== '') {
             $this->spool->write($lines);
         }
-    }
-
-    private function forget(): void
-    {
-        $this->traceId = null;
-        $this->executionId = null;
-        $this->lines = '';
-        $this->count = 0;
-        $this->respondedAt = null;
-        $this->endedFatally = false;
     }
 
     private function microseconds(Carbon $time): int

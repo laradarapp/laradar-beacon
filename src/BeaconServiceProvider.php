@@ -19,6 +19,11 @@ use Throwable;
 
 final class BeaconServiceProvider extends ServiceProvider
 {
+    /**
+     * Named as text, because Octane is not a dependency of the package.
+     */
+    private const string OCTANE_REQUEST_RECEIVED = 'Laravel\Octane\Events\RequestReceived';
+
     public function register(): void
     {
         $this->mergeConfigFrom(__DIR__.'/../config/laradar-beacon.php', 'laradar-beacon');
@@ -70,6 +75,9 @@ final class BeaconServiceProvider extends ServiceProvider
         $events = $this->app->make('events');
 
         $events->listen(RequestHandled::class, $recorder->responseReady(...));
+
+        // An earlier request in the same process may have ended without being terminated.
+        $events->listen(self::OCTANE_REQUEST_RECEIVED, fn () => $recorder->forget());
 
         if (! in_array('query', $ignored, true)) {
             $events->listen(QueryExecuted::class, (new QueryRecorder($recorder, $faults))->queryExecuted(...));
