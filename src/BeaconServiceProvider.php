@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Laradar\Beacon;
 
 use Closure;
+use Illuminate\Console\Events\CommandFinished;
+use Illuminate\Console\Events\CommandStarting;
 use Illuminate\Contracts\Debug\ExceptionHandler as ExceptionHandlerContract;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Contracts\Http\Kernel as KernelContract;
@@ -80,7 +82,14 @@ final class BeaconServiceProvider extends ServiceProvider
             }
         });
 
-        $events->listen(ContextDehydrating::class, (new TraceContext($recorder, $faults))->contextLeaving(...));
+        $trace = new TraceContext($recorder, $faults);
+        $events->listen(ContextDehydrating::class, $trace->contextLeaving(...));
+
+        if ($this->app->runningInConsole()) {
+            $commands = new CommandRecorder($recorder, $faults, $user, $trace, isIgnored: in_array('command', $ignored, true));
+            $events->listen(CommandStarting::class, $commands->commandStarting(...));
+            $events->listen(CommandFinished::class, $commands->commandFinished(...));
+        }
 
         if (! in_array('query', $ignored, true)) {
             $events->listen(QueryExecuted::class, (new QueryRecorder($recorder, $faults))->queryExecuted(...));

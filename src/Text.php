@@ -6,6 +6,7 @@ namespace Laradar\Beacon;
 
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\RequestException;
+use Symfony\Component\Console\Exception\ExceptionInterface as ConsoleException;
 use Throwable;
 
 use function intdiv;
@@ -22,6 +23,8 @@ use function substr;
 final class Text
 {
     private const string REDACTED = '[redacted]';
+
+    private const string CONSOLE_MESSAGE = 'The command could not be run as it was called.';
 
     private const int MIN_WINDOW_BYTES = 65_536;
 
@@ -80,24 +83,27 @@ final class Text
     }
 
     /**
-     * The message of an exception. That of a query error is rebuilt, because it holds the bound values.
+     * The message of an exception. Some are rebuilt, because they always hold what must not be recorded.
      */
     public static function message(Throwable $exception, int $maxBytes): string
     {
-        $query = self::queryError($exception);
+        $cause = self::causeToRebuild($exception);
 
-        return $query instanceof QueryException
-            ? self::queryMessage($query, $maxBytes)
-            : self::clean(self::ownMessage($exception), $maxBytes);
+        return match (true) {
+            $cause instanceof QueryException => self::queryMessage($cause, $maxBytes),
+            $cause instanceof ConsoleException => self::CONSOLE_MESSAGE,
+            default => self::clean(self::ownMessage($exception), $maxBytes),
+        };
     }
 
     /**
-     * The query error that an exception is, or that caused it.
+     * What an exception is, or was caused by, whose message is rebuilt: a query error quotes the bound values, and one
+     * of Symfony's console what was typed.
      */
-    public static function queryError(Throwable $exception): ?QueryException
+    public static function causeToRebuild(Throwable $exception): ?Throwable
     {
         do {
-            if ($exception instanceof QueryException) {
+            if ($exception instanceof QueryException || $exception instanceof ConsoleException) {
                 return $exception;
             }
         } while (($exception = $exception->getPrevious()) instanceof Throwable);

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Laradar\Beacon;
 
-use Illuminate\Database\QueryException;
 use Illuminate\Log\Events\MessageLogged;
 use Throwable;
 
@@ -27,7 +26,7 @@ final readonly class LogRecorder
 
     private const int MAX_MESSAGE_BYTES = 8192;
 
-    /** So many values of a context are searched for a query error. */
+    /** So many values of a context are searched for an exception whose message is rebuilt. */
     private const int MAX_SEARCHED = 10_000;
 
     /** @var list<string> */
@@ -58,12 +57,12 @@ final readonly class LogRecorder
                 return;
             }
 
-            $error = $this->queryError($event->context);
+            $error = $this->errorToRebuild($event->context);
 
             $timestamp = Recorder::now();
             $fields = [
                 'level' => Text::identifier((string) $event->level, self::MAX_LEVEL_BYTES),
-                'message' => $error instanceof QueryException
+                'message' => $error instanceof Throwable
                     ? Text::message($error, self::MAX_MESSAGE_BYTES)
                     : Text::clean($message, self::MAX_MESSAGE_BYTES),
                 'context' => (object) $this->redactor->redact($event->context),
@@ -89,15 +88,15 @@ final readonly class LogRecorder
     }
 
     /**
-     * The query error in the context that is nearest to its top, at any depth that is recorded. The message of the
-     * line is then likely to repeat it.
+     * The exception in the context whose message is rebuilt and that is nearest to the top, at any depth that is
+     * recorded. The message of the line is then likely to repeat it.
      *
      * Searched level by level, so that rows logged together with an error do not hide it. The message of a line with
      * more values than the limit still loses whatever a database said, as all text does.
      *
      * @param  array<mixed>  $context
      */
-    private function queryError(array $context): ?QueryException
+    private function errorToRebuild(array $context): ?Throwable
     {
         $searched = 0;
         $level = [$context];
@@ -113,7 +112,7 @@ final readonly class LogRecorder
 
                     if (is_array($value)) {
                         $next[] = $value;
-                    } elseif ($value instanceof Throwable && ($error = Text::queryError($value)) instanceof QueryException) {
+                    } elseif ($value instanceof Throwable && ($error = Text::causeToRebuild($value)) instanceof Throwable) {
                         return $error;
                     }
                 }

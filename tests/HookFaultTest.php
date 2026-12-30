@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use Illuminate\Auth\GenericUser;
+use Illuminate\Foundation\Console\Kernel as ConsoleKernel;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -11,6 +13,8 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Laradar\Beacon\FaultLog;
 use Laradar\Beacon\Tests\Fakes;
+use Symfony\Component\Console\Input\StringInput;
+use Symfony\Component\Console\Output\BufferedOutput;
 
 it('leaves the application alone when a hook fails', function (Closure $action): void {
     $outcome = function () use ($action): array {
@@ -51,6 +55,30 @@ it('leaves the application alone when a hook fails', function (Closure $action):
     'handled exception' => [fn () => report(new DomainException('Out of stock'))],
     'cache event' => [fn () => Cache::get('products', 'none')],
     'log' => [fn () => Log::warning('A line.')],
+]);
+
+it('leaves work outside a request alone when a hook fails', function (Closure $work): void {
+    $outcome = function (?Closure $clock = null) use ($work): mixed {
+        useDatabaseQueue();
+        $kernel = useConsoleKernel();
+        Fakes::$clock = $clock;
+
+        return $work($kernel);
+    };
+
+    $without = $outcome();
+
+    $this->refreshApplication();
+    $this->enableBeacon();
+
+    expect($outcome(fn () => throw new LogicException('The clock is broken.')))->toBe($without)
+        ->and(preg_grep('/'.preg_quote(FaultLog::PREFIX, '/').'LogicException/', $this->logLines()))->toHaveCount(1);
+})->with([
+    'command' => [function (ConsoleKernel $kernel): array {
+        Artisan::command('orders:export', fn () => $this->info('Exported') ?? 3);
+
+        return [$kernel->handle(new StringInput('orders:export'), $output = new BufferedOutput), $output->fetch()];
+    }],
 ]);
 
 it('leaves the application alone when the user cannot be read', function (Closure $user, array $types): void {

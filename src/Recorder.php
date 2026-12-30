@@ -30,8 +30,14 @@ final class Recorder
 
     private const int RECORDING = 1;
 
+    /** The execution is over and written, but Laravel may still report what ended it. */
+    private const int ENDING = 3;
+
     /** The package itself is reading something of the application. */
     private const int READING = 2;
+
+    /** What is taken while an execution is ending. */
+    private const array LATE_TYPES = ['exception', 'log'];
 
     private const array FATAL_ERRORS = [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR];
 
@@ -153,15 +159,15 @@ final class Recorder
             ($this->startRequest)();
         }
 
-        return $this->state !== self::IDLE;
+        return $this->state !== self::IDLE && $this->state !== self::ENDING;
     }
 
     /**
-     * Whether a record would be taken now.
+     * Whether an exception or a log line would be taken now.
      */
     public function isRecording(): bool
     {
-        return $this->isRunning() && $this->state === self::RECORDING;
+        return $this->isRunning() && $this->state === self::RECORDING || $this->state === self::ENDING;
     }
 
     /**
@@ -231,8 +237,14 @@ final class Recorder
     public function add(string $type, int $timestamp, array|string $fields): void
     {
         // This runs for every record, so the usual case takes one comparison.
-        if ($this->state !== self::RECORDING && ! $this->isRecording()) {
-            return;
+        if ($this->state !== self::RECORDING) {
+            if ($this->state === self::ENDING) {
+                $this->addLate($type, $timestamp, $fields);
+            }
+
+            if (! $this->isRunning() || $this->state !== self::RECORDING) {
+                return;
+            }
         }
 
         $this->lines .= self::line($type, $timestamp, $this->traceId, $this->executionId, $fields);
@@ -251,12 +263,19 @@ final class Recorder
 
     /**
      * End the current execution and write what waits. The response of a request must have been sent.
+     *
+     * @param  bool  $mayReport  Whether Laravel still reports an exception that ended it. That and its log line are then
+     *                           taken until the next execution starts, and written at once: that may be hours away
      */
-    public function finish(): void
+    public function finish(bool $mayReport = false): void
     {
         $this->attempt(fn () => $this->write(mayMeasure: true));
 
-        $this->forget();
+        if ($mayReport && $this->state === self::RECORDING) {
+            $this->state = self::ENDING;
+        } else {
+            $this->forget();
+        }
     }
 
     /**
@@ -292,7 +311,7 @@ final class Recorder
 
             // A warning silenced since then replaces the last error, so that alone does not tell.
             if (! $this->endedFatally && ! in_array(error_get_last()['type'] ?? null, self::FATAL_ERRORS, true)
-                || ! $this->isRecording()) {
+                || ! $this->isRunning()) {
                 return;
             }
 
@@ -320,6 +339,19 @@ final class Recorder
         $this->count = 0;
         $this->endedFatally = false;
         $this->redactor->forget();
+    }
+
+    /**
+     * Take what Laravel reports once an execution is over.
+     *
+     * @param  array<string, mixed>|string  $fields
+     */
+    private function addLate(string $type, int $timestamp, array|string $fields): void
+    {
+        if (in_array($type, self::LATE_TYPES, true)) {
+            $this->lines = self::line($type, $timestamp, $this->traceId, $this->executionId, $fields);
+            $this->write(mayMeasure: true);
+        }
     }
 
     private function stopReading(): void

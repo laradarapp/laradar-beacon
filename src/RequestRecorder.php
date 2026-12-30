@@ -61,6 +61,11 @@ final class RequestRecorder
     {
         try {
             $this->respondedAt = Carbon::now();
+
+            // A command that handles a request by itself may never terminate it, and it must not start later on.
+            if ($this->recorder->isRunning() && ! $this->startedAt instanceof Carbon) {
+                $this->finished = $this->kernel->requestStartedAt();
+            }
         } catch (Throwable) {
             // Never the host application's problem.
         }

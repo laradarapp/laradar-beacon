@@ -8,6 +8,7 @@ use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response as ClientResponse;
 use Illuminate\Support\Facades\DB;
 use Laradar\Beacon\Text;
+use Symfony\Component\Console\Exception\CommandNotFoundException;
 
 it('leaves ordinary text alone', function (string $text): void {
     expect(Text::clean($text, 100))->toBe($text);
@@ -163,6 +164,15 @@ it('rebuilds the message of a query error', function (Closure $wrap): void {
     'itself' => [fn (QueryException $error) => $error],
     'wrapped' => [fn (QueryException $error) => new RuntimeException($error->getMessage(), previous: $error)],
     'wrapped twice' => [fn (QueryException $error) => new LogicException('marker', previous: new RuntimeException('marker', previous: $error))],
+]);
+
+it('says nothing of what was typed for a command', function (Closure $wrap): void {
+    $error = $wrap(new CommandNotFoundException('Command "orders:marker" is not defined.'));
+
+    expect(Text::message($error, 100))->toBe('The command could not be run as it was called.');
+})->with([
+    'itself' => [fn (Throwable $error) => $error],
+    'as the cause' => [fn (Throwable $error) => new LogicException('Failed: '.$error->getMessage(), previous: new DomainException('marker', previous: $error))],
 ]);
 
 it('keeps the values of an array bound by mistake out of a copied message', function (): void {

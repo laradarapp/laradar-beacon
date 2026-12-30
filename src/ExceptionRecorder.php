@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Laradar\Beacon;
 
+use Illuminate\Contracts\Console\Kernel as ConsoleKernel;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Foundation\Bootstrap\HandleExceptions;
@@ -22,7 +23,7 @@ final readonly class ExceptionRecorder
     /**
      * What reports an exception that nothing in the application caught.
      */
-    private const array FRAMEWORK_REPORTERS = [Kernel::class, Pipeline::class, HandleExceptions::class];
+    private const array FRAMEWORK_REPORTERS = [Kernel::class, Pipeline::class, ConsoleKernel::class, HandleExceptions::class];
 
     public function __construct(
         private Recorder $recorder,

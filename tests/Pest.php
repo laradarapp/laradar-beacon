@@ -2,8 +2,12 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Console\Kernel as ConsoleKernelContract;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Filesystem\Filesystem;
+use Illuminate\Foundation\Console\Kernel as ConsoleKernel;
+use Illuminate\Process\PendingProcess;
+use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Schema;
 use Laradar\Beacon\Redactor;
@@ -77,13 +81,13 @@ function recordsOf(string $directory, string $type): array
 }
 
 /**
- * The names of a type's fields and the PHP type of each, from the sample chunk of the format specification.
+ * The names of a type's fields and the PHP type of each, from the first sample in the chunks of the format specification.
  *
  * @return array<string, string>
  */
 function specifiedTypes(string $type): array
 {
-    foreach (explode("\n", formatFixture('chunk-all-types.ndjson')) as $line) {
+    foreach (explode("\n", formatFixture('chunk-all-types.ndjson').formatFixture('chunk-background.ndjson')) as $line) {
         $record = (array) json_decode($line);
 
         if ($record['type'] === $type) {
@@ -167,6 +171,57 @@ function endFatally(string $directory, string $uri, bool $enabled = true, array 
         'LARADAR_ENABLED' => $enabled ? 'true' : 'false',
         ...$environment,
     ])->run([PHP_BINARY, '-d', 'display_errors=0', '-d', 'log_errors=0', '-d', "memory_limit={$memoryLimit}", __DIR__.'/fatal.php', $base, $uri])->output();
+}
+
+/**
+ * Make the application of tests/console.php, whose spool is then the test's own.
+ */
+function consoleApplication(string $directory): string
+{
+    $base = "{$directory}/application";
+
+    foreach (['bootstrap/cache', 'storage/logs', 'storage/framework/views', 'storage/framework/cache/data'] as $path) {
+        (new Filesystem)->ensureDirectoryExists("{$base}/{$path}");
+    }
+
+    touch("{$base}/database.sqlite");
+    file_put_contents("{$base}/artisan", '<?php require '.var_export(__DIR__.'/console.php', true).';');
+    symlink("{$base}/storage/laradar", "{$directory}/spool");
+
+    return $base;
+}
+
+/**
+ * A process that runs one command line of that application.
+ *
+ * @param  list<string>  $arguments
+ * @param  array<string, string>  $environment
+ */
+function console(string $base, array $arguments, array $environment = []): PendingProcess
+{
+    return Process::path($base)->timeout(60)->env([
+        'APP_ENV' => 'production',
+        'APP_DEBUG' => 'false',
+        'CACHE_STORE' => 'file',
+        'DB_CONNECTION' => 'sqlite',
+        'DB_DATABASE' => "{$base}/database.sqlite",
+        'LOG_CHANNEL' => 'single',
+        'QUEUE_CONNECTION' => 'database',
+        'LARADAR_ENABLED' => 'true',
+        ...$environment,
+    ])->command([PHP_BINARY, '-d', 'display_errors=0', '-d', 'log_errors=0', "{$base}/artisan", ...$arguments]);
+}
+
+/**
+ * Run commands as the `artisan` file does, with the events that Laravel leaves out in unit tests.
+ */
+function useConsoleKernel(): ConsoleKernel
+{
+    $kernel = (new ConsoleKernel(app(), app('events')))->rerouteSymfonyCommandEvents();
+    app()->instance(ConsoleKernelContract::class, $kernel);
+    Facade::clearResolvedInstance(ConsoleKernelContract::class);
+
+    return $kernel;
 }
 
 /**
