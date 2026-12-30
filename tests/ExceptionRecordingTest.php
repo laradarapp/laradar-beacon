@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
+use Illuminate\View\ViewException;
 use Laravel\SerializableClosure\SerializableClosure;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -127,6 +128,31 @@ it('tells failing queries on different lines apart', function (): void {
         ['SQLSTATE[HY000] select * from missing where a = ?', 'app/Orders.php', 5],
         ['SQLSTATE[HY000] select * from missing where a = ?', 'app/Orders.php', 6],
     ]);
+});
+
+it('tells failing queries in different views apart', function (): void {
+    $query = '?>{{ DB::select("select * from missing") }}';
+    $base = $this->useApplicationFiles([
+        'views/orders.blade.php' => $query,
+        'views/users.blade.php' => "?>\n\n{$query}",
+        'views/page.blade.php' => "?>@include('users')",
+    ]);
+    config(['view.paths' => ["{$base}/views"], 'view.compiled' => "{$base}/views"]);
+    Route::get('/{view}', fn (string $view) => view($view));
+
+    foreach (['orders', 'users', 'page'] as $view) {
+        $this->get("/{$view}")->assertStatus(500);
+    }
+
+    [$orders, $users, $page] = array_map(
+        fn (array $record): array => [$record['class'], $record['file'], $record['line']],
+        recordsOf($this->directory, 'exception'),
+    );
+
+    expect($orders[0])->toBe(ViewException::class)
+        ->and($orders[1])->toMatch('~^views/\w+\.php$~')
+        ->and($users[1])->toMatch('~^views/\w+\.php$~')->not->toBe($orders[1])
+        ->and($page)->toBe($users);
 });
 
 it('does not take its own code for that of the application', function (): void {

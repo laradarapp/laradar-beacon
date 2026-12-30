@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Laradar\Beacon;
 
+use Illuminate\View\ViewException;
 use Throwable;
 
 use function dirname;
@@ -30,6 +31,11 @@ final readonly class Location
 
     public static function of(Throwable $exception): self
     {
+        // Laravel wraps what a view throws, and the frames of the wrapper do not include the view.
+        while ($exception instanceof ViewException && $exception->getPrevious() instanceof Throwable) {
+            $exception = $exception->getPrevious();
+        }
+
         $file = $exception->getFile();
         $line = $exception->getLine();
 
