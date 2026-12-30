@@ -10,9 +10,38 @@ memory, three cache reads and one log line with a tiny context. OPcache is on an
 The contexts of all those log lines are tiny. The shape *large context* is about the opposite: one log line with 200,000 rows,
 of which only the event is raised, because writing such a line takes Laravel far longer than the package.
 
-## Figures
+## Figures on Linux
 
-**These are macOS figures. Linux figures are owed:** the budget is meant for a Linux server with a local disk and spare CPU.
+This is what the budget is meant for. A Debian 13 server (x86_64) with 4 shared vCPUs and ext4, idle but for the benchmark, 30 December 2026, PHP 8.3.38 and 8.4.29.
+The benchmark ran three times with each PHP version, in turn, 20 seconds apart, on commit `627eb79` and then on `4cc338e`. The load average of the last minute was 0.02 to 0.72
+before each run of the first and 0.62 to 0.85 before each of the second, which is the benchmark itself. Each column has the three results, in ms or MB. Figures in bold are over budget.
+
+| Shape | Figure | Budget | PHP | `627eb79` | `4cc338e` |
+| --- | --- | --- | --- | --- | --- |
+| 100 records | in the request, without writes | 0.25 ms | 8.3 | **0.424, 0.458, 0.470** | 0.201, 0.163, 0.224 |
+| | | | 8.4 | **0.395, 0.414, 0.465** | 0.227, 0.232, 0.213 |
+| 500 records | in the request, without writes | 1 ms | 8.3 | **1.711, 1.867, 1.887** | 0.682, 0.955, 0.734 |
+| | | | 8.4 | **1.906, 1.773, 1.794** | 0.757, 0.539, 0.818 |
+| 500 ordinary records | each write during the request | 1 ms | 8.3 | 0.193, 0.187, 0.193 | 0.771, 0.757, 0.768 |
+| | | | 8.4 | 0.193, 0.192, 0.186 | 0.753, 0.755, 0.744 |
+| 100 records | after the response | 0.5 ms | 8.3 | 0.153, 0.156, 0.157 | 0.295, 0.292, 0.301 |
+| | | | 8.4 | 0.151, 0.152, 0.155 | 0.288, 0.290, 0.288 |
+| 500 records | extra peak memory | 1 MB | 8.3, 8.4 | 0.123 | 0.266 |
+
+On `4cc338e`, both PHP versions: a write of 1 MB takes 0.63 to 0.66 ms, and just under 1 MB after the response 0.63 to 0.69 ms, both of 5 ms. A large context takes 1.57 to 1.61 ms
+in the request, of 5 ms. The extra memory of just under 1 MB is 0.994 MB of 4, and that of a large context 0.848 MB of 1.
+
+**Everything is within budget.** The time in the request varies: single runs lie between -0.15 and 0.35 ms for 100 records, and between 0.24 and 1.38 ms for 500, so one benchmark
+in several may still end over budget. A version that differs only in how a context that is too large is let go had 1.047 ms for 500 records once in four benchmarks.
+With 60 pairs of runs instead of five, 100 records took 0.231 and 0.235 ms with PHP 8.3 and 0.241 and 0.229 ms with 8.4, which leaves little room.
+
+What moved is the encoding: queries, cache events and small log lines are made safe, redacted and encoded when they are written, which is after the response unless 500 records or 1 MB wait.
+The time after the response and the write of 500 records grew by it, and an application that makes more than 500 records still pays for that write during the request.
+Since `0239783` the package also sets aside 512 KB in each process for the report of a fatal error, where Laravel sets 32 KB aside. The memory figures do not show it, because they start after the boot.
+
+## Figures on macOS
+
+These are from before the changes above, on a machine that was not idle.
 
 Commit `cca6e9c`, Apple M4, 10 cores, macOS 27.2.1, 30 December 2026. Measured once with each PHP version and recorded as it came, while other programs also used
 the machine. Load average of the last minute 3.0 before and 6.0 after PHP 8.3, then 6.0 before and 6.8 after PHP 8.4. Figures in bold are over budget.
@@ -30,14 +59,14 @@ the machine. Load average of the last minute 3.0 before and 6.0 after PHP 8.3, t
 | Just under 1 MB | extra peak memory | 4 MB | 0.993 | 0.993 |
 | Large context | extra peak memory | 1 MB | 0.850 | 0.850 |
 
-**The time in the request is over budget for 100 and for 500 records,** with both PHP versions. Everything else is within it. The five runs behind each figure:
+**The time in the request was over budget for 100 and for 500 records,** with both PHP versions. Everything else was within it. The five runs behind each figure:
 
 | Shape | PHP 8.3.38 | PHP 8.4.29 |
 | --- | --- | --- |
 | 100 records | 0.267, 0.255, 0.281, 0.229, 0.289 | 0.308, 0.735, 0.226, 0.255, 0.322 |
 | 500 records | 1.107, 1.183, 1.386, 1.396, 1.318 | 1.164, 2.488, 0.990, 1.100, 1.061 |
 
-## Earlier figures
+### Earlier
 
 Before the last changes to the recorders, on the same machine and day. The benchmark ran twice with each PHP version, one after the other, with the load average of the
 last minute between 4.2 and 4.9. Figures in bold are over budget.
@@ -76,9 +105,9 @@ The times do not tell them apart. In processor instructions, which the load does
 
 The log lines of the benchmark all have the same context keys, which is the best case for remembering which keys are secret.
 
-## Where the time in the request goes
+## Where the time in the request went
 
-Counted in processor instructions with PHP 8.3, which the load does not disturb, and so only roughly the same as time,
+This was before the encoding moved to the write. Counted in processor instructions with PHP 8.3, which the load does not disturb, and so only roughly the same as time,
 before the secret keys were remembered, which makes log lines cheaper.
 Of 500 records, the 300 queries take about 54%, the 150 cache reads 24% and the 50 log lines 22%. A log line costs about
 2.5 times as much as a query, half of it for redacting its context.

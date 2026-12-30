@@ -21,9 +21,29 @@ on the 10 cores.
 At most 15% fewer requests a second with 2 clients, and 30% fewer with the CPU saturated. After the response, at most 2 ms at the 99th
 percentile, which `php tests/benchmark.php p99` measures in one process.
 
-## Figures
+## Figures on Linux
 
-**These are macOS figures. Linux and Octane figures are owed:** the budget is meant for a Linux server with a local disk and spare CPU.
+This is what the budget is meant for; Octane figures are owed. A Debian 13 server (x86_64) with 4 shared vCPUs and ext4, Apache 2.4.72, 30 December 2026, PHP 8.3.38 and 8.4.29. The load generator shared the machine, which did
+nothing else. The script ran three times with each PHP version, in turn, 45 seconds apart, on commit `627eb79` and then on `4cc338e`. It is written for macOS, so stand-ins gave it the paths and commands it expects.
+On `4cc338e` the load average of the last minute was 0.39 before the first run, about 4 before the others, from the one before, and 8 to 9 after each. The table has the three results: how many requests a second fewer come through with the package.
+
+| | Endpoint | Clients | Budget | PHP | `627eb79` | `4cc338e` |
+| --- | --- | --- | --- | --- | --- | --- |
+| 12 workers | nothing | 12 | 30% | 8.3 | 18.2, 16.5, 17.0% | 17.6, 18.0, 17.9% |
+| | | | | 8.4 | 17.6, 16.5, 16.5% | 17.4, 17.3, 17.2% |
+| 12 workers | events | 12 | 30% | 8.3 | 18.0, 18.5, 17.8% | 17.3, 17.6, 16.5% |
+| | | | | 8.4 | 18.2, 15.5, 17.0% | 16.3, 16.8, 15.6% |
+| 6 workers | events | 6 | | 8.3 | 17.6, 18.4, 19.4% | 16.1, 15.7, 15.8% |
+| | | | | 8.4 | 16.9, 17.7, 16.4% | 16.5, 15.3, 16.5% |
+
+**With the CPU saturated it is within budget.** With 2 clients *more* requests came through with the package than without in every run, 6 to 31%. The package cannot make requests faster, so this says nothing about
+the budget of 15%: something in how the machine runs a light load outweighs the cost.
+
+The 99th percentile added after the response was 0.396, 0.370 and 0.377 ms with PHP 8.3 and 0.391, 0.380 and 0.369 ms with PHP 8.4, of 2 ms. On `627eb79` it was 0.175 to 0.192 ms.
+
+## Figures on macOS
+
+These are from before the last changes to when records are encoded.
 
 Commit `cca6e9c`, Apple M4, 10 cores, macOS 27.2.1, Apache 2.4.67, 30 December 2026. Measured once with each PHP version, one after the other, and recorded as it came.
 The load generator shared the machine, and **the machine was not idle:** between the runs a ClickHouse
@@ -62,7 +82,7 @@ without. The runs with PHP 8.3 lie within 5% of each other, but for one with not
 
 The 99th percentile added after the response, of 2 ms, was 0.274 ms with PHP 8.3 and 0.302 ms with PHP 8.4, at a load average of 6.5 and 5.4.
 
-## Earlier figures
+### Earlier
 
 Before the last changes to the recorders, on the same machine with PHP 8.4.29, 30 December 2026. The load generator shared the machine. Load average of the last
 minute 18.3 before and 17.8 after, much of it from the test itself.
@@ -85,7 +105,7 @@ The 99th percentile added after the response was 0.270 and 0.257 ms with PHP 8.3
 
 ## Findings
 
-They rest on the earlier figures.
+They rest on the earlier figures on macOS.
 
 - **It was over budget before jobs, commands, tasks, mail and notifications were recorded.** The version before them, in the same setup and nearly as quiet,
   lost 8.5% without events and 16.7% with 100, with 2 clients. A request pays about 0.1 ms more since then, whatever it does: more hooks are
