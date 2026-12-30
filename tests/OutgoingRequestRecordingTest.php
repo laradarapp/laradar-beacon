@@ -11,11 +11,45 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Pool;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 
 beforeEach(function (): void {
     $this->enableBeacon();
 });
+
+it('never writes the body of a failed response', function (int|false $truncateAt): void {
+    Http::fake(['*' => Http::response(['access_token' => 'marker'], 401, ['X-Header' => 'marker'])]);
+    RequestException::$truncateAt = $truncateAt;
+    Route::get('/orders', function (): void {
+        try {
+            Http::get('https://example.com/')->throw();
+        } catch (RequestException $exception) {
+            Log::error('Failed', ['exception' => $exception, 'text' => $exception->getMessage(), 'trace' => (string) $exception]);
+            Log::error("Import: {$exception->getMessage()}");
+            report(new RuntimeException("Import: {$exception->getMessage()}", previous: $exception));
+
+            throw $exception;
+        }
+    });
+
+    try {
+        $this->get('/orders')->assertStatus(500);
+    } finally {
+        RequestException::truncate();
+    }
+
+    expect(array_column(recordsOf($this->directory, 'exception'), 'message'))
+        ->toBe(['Import: HTTP request returned status code 401:', 'HTTP request returned status code 401:'])
+        ->and(array_column(recordsOf($this->directory, 'log'), 'message'))->toBe([
+            'Failed',
+            'Import: HTTP request returned status code 401:',
+            'Import: HTTP request returned status code 401:',
+            'HTTP request returned status code 401:',
+        ])
+        ->and(recordsOf($this->directory, 'log')[0]['context']['exception']['message'])->toBe('HTTP request returned status code 401:')
+        ->and(spoolBytes($this->directory))->not->toContain('marker');
+})->with(['truncated' => 120, 'whole' => false]);
 
 it('records the host and status of an outgoing request', function (): void {
     Http::fake(['stock.example.com:8443/*' => function (): PromiseInterface {

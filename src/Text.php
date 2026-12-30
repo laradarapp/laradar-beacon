@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Laradar\Beacon;
 
 use Illuminate\Database\QueryException;
+use Illuminate\Http\Client\RequestException;
 use Throwable;
 
 use function mb_check_encoding;
@@ -22,7 +23,7 @@ final class Text
     private const string REDACTED = '[redacted]';
 
     /** What a text without a slash has when a rule applies to it. Each has a capital letter, which identifier() relies on. */
-    private const array SIGNS = ['SQLSTATE[', '(Connection: ', 'DETAIL:', "Duplicate entry '", 'The '];
+    private const array SIGNS = ['SQLSTATE[', '(Connection: ', 'DETAIL:', "Duplicate entry '", 'HTTP request returned status code ', 'The '];
 
     /** The base path that the pattern is for. It is the same for every request of a process. */
     private static ?string $basePath = null;
@@ -40,7 +41,7 @@ final class Text
     }
 
     /**
-     * Valid UTF-8 without database values, URLs or the path of a request, of at most this many bytes.
+     * Valid UTF-8 without database values, URLs, the path of a request or the body of a response, of at most this many bytes.
      *
      * For what names or groups something, such as a cache key, SQL or the pattern of a route. These keep what looks
      * like the base path: `/app` is where many containers keep the application, and as well the start of a route.
@@ -56,7 +57,7 @@ final class Text
             return $text;
         }
 
-        return self::cut(self::withoutUrls(self::withoutDatabaseValues(self::withoutRequestPath($text))), $maxBytes);
+        return self::cut(self::withoutUrls(self::withoutDatabaseValues(self::withoutResponseBody(self::withoutRequestPath($text)))), $maxBytes);
     }
 
     /**
@@ -68,7 +69,7 @@ final class Text
 
         return $query instanceof QueryException
             ? self::queryMessage($query, $maxBytes)
-            : self::clean($exception->getMessage(), $maxBytes);
+            : self::clean(self::ownMessage($exception), $maxBytes);
     }
 
     /**
@@ -83,6 +84,24 @@ final class Text
         } while (($exception = $exception->getPrevious()) instanceof Throwable);
 
         return null;
+    }
+
+    /**
+     * That of a failed request to another server goes on with the headers and body of the response.
+     */
+    private static function ownMessage(Throwable $exception): string
+    {
+        $message = $exception->getMessage();
+
+        return $exception instanceof RequestException ? substr($message, 0, strcspn($message, "\r\n")) : $message;
+    }
+
+    /**
+     * The same where the message was copied. A body may hold anything, so there is no telling where it ends.
+     */
+    private static function withoutResponseBody(string $text): string
+    {
+        return (string) preg_replace('/(HTTP request returned status code \d++:).*/s', '$1', $text, 1);
     }
 
     /**

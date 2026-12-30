@@ -2,7 +2,10 @@
 
 declare(strict_types=1);
 
+use GuzzleHttp\Psr7\Response;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\Client\RequestException;
+use Illuminate\Http\Client\Response as ClientResponse;
 use Illuminate\Support\Facades\DB;
 use Laradar\Beacon\Text;
 
@@ -196,4 +199,17 @@ it('keeps what looks like the base path in an identifier', function (): void {
     expect(Text::identifier('a/app/b /app/c', 100))->toBe('a/app/b /app/c')
         // In free text, nothing tells this from a path that follows a colour code or an escaped newline.
         ->and(Text::clean('/usr/app/x /app2/y', 100))->toBe('/usrx /app2/y');
+});
+
+it('takes one line of the message of a failed response', function (): void {
+    $response = new ClientResponse(new Response(401, body: 'marker'));
+    $exception = new class($response) extends RequestException
+    {
+        protected function prepareMessage(ClientResponse $response): string
+        {
+            return "Payment refused\n{$response->body()}";
+        }
+    };
+
+    expect(Text::message($exception, 1000))->toBe('Payment refused');
 });
