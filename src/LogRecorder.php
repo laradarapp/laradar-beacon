@@ -26,6 +26,9 @@ final readonly class LogRecorder
 
     private const int MAX_MESSAGE_BYTES = 8192;
 
+    /** So many values of a context are searched for a query error. */
+    private const int MAX_SEARCHED = 10_000;
+
     /** @var list<string> */
     private array $skippedLevels;
 
@@ -85,23 +88,37 @@ final readonly class LogRecorder
     }
 
     /**
-     * The first query error in the context, at any depth that is recorded. The message of the line is then likely
-     * to repeat it.
+     * The query error in the context that is nearest to its top, at any depth that is recorded. The message of the
+     * line is then likely to repeat it.
+     *
+     * Searched level by level, so that rows logged together with an error do not hide it. The message of a line with
+     * more values than the limit still loses whatever a database said, as all text does.
      *
      * @param  array<mixed>  $context
      */
-    private function queryError(array $context, int $depth = 1): ?QueryException
+    private function queryError(array $context): ?QueryException
     {
-        foreach ($context as $value) {
-            $error = match (true) {
-                $value instanceof Throwable => Text::queryError($value),
-                is_array($value) && $depth < Redactor::MAX_DEPTH => $this->queryError($value, $depth + 1),
-                default => null,
-            };
+        $searched = 0;
+        $level = [$context];
 
-            if ($error instanceof QueryException) {
-                return $error;
+        for ($depth = 1; $depth <= Redactor::MAX_DEPTH && $level !== []; $depth++) {
+            $next = [];
+
+            foreach ($level as $values) {
+                foreach ($values as $value) {
+                    if (++$searched > self::MAX_SEARCHED) {
+                        return null;
+                    }
+
+                    if (is_array($value)) {
+                        $next[] = $value;
+                    } elseif ($value instanceof Throwable && ($error = Text::queryError($value)) instanceof QueryException) {
+                        return $error;
+                    }
+                }
             }
+
+            $level = $next;
         }
 
         return null;

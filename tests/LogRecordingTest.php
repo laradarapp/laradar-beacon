@@ -114,7 +114,7 @@ it('spends little on a large context', function (Closure $context): void {
     $this->get('/hello')->assertOk();
 
     expect(recordsOf($this->directory, 'log')[0]['context'])->toMatchArray(['_laradar' => 'context too large'])
-        ->and($added[0])->toBeLessThan(100)
+        ->and($added[0])->toBeLessThan(20)
         ->and($added[1])->toBeLessThan(5);
 })->with([
     'many rows' => [fn (): array => ['rows' => array_map(fn (int $id): array => ['id' => $id, 'name' => 'x'], range(1, 200_000))]],
@@ -181,6 +181,32 @@ it('never writes a bound value of a query error', function (): void {
         ->and($logs[2]['context']['nested']['cause']['message'])->toBe('SQLSTATE[HY000] select * from missing where a = ?')
         ->and(spoolBytes($this->directory))->not->toContain('marker');
 });
+
+it('finds a query error beside many rows, and never writes its values', function (Closure $context, string $message): void {
+    Route::get('/orders', function () use ($context): string {
+        try {
+            DB::select('select * from missing where a = ?', ['marker']);
+        } catch (Throwable $exception) {
+            Log::error($exception->getMessage(), $context($exception));
+        }
+
+        return 'orders';
+    });
+
+    $this->get('/orders')->assertOk();
+
+    expect(recordsOf($this->directory, 'log')[0]['message'])->toBe($message)
+        ->and(spoolBytes($this->directory))->not->toContain('marker');
+})->with([
+    'after them' => [
+        fn (Throwable $error): array => ['rows' => array_fill(0, 20_000, ['id' => 7]), 'exception' => $error],
+        'SQLSTATE[HY000] select * from missing where a = ?',
+    ],
+    'below them' => [
+        fn (Throwable $error): array => ['rows' => [...array_fill(0, 20_000, ['id' => 7]), ['exception' => $error]]],
+        'SQLSTATE[HY000]',
+    ],
+]);
 
 it('never writes the path of the application', function (): void {
     $base = $this->useApplicationFiles([
