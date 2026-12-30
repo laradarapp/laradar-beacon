@@ -9,7 +9,7 @@ It needs Laravel 13 and PHP 8.3 or later, 64-bit, on a host with a persistent di
 
 **Upgrade the Laradar server before this package.** An older server does not know the newer records and sets them aside.
 
-<!-- release: remove this line when the package is on Packagist -->
+<!-- ADDRESS-TO-FILL-IN: remove this comment and the next line when the package is on Packagist. -->
 The package is not released yet, so the command below does not find it.
 
 1. Add the package. Laravel discovers it by itself, and nothing is recorded yet.
@@ -54,15 +54,18 @@ The package writes to `storage/laradar`. It creates the directory, with a `.giti
 ### Permissions
 
 The user of the web server, the user of the queue workers and the user of the watcher all write to the spool. If they are not the same user,
-give them a common group and create the directory before you switch recording on. On Linux, in the directory of the application, with `www-data`, `deploy` and
-`laradar-watcher` as examples of users:
+give them a common group and create the directory before you switch recording on. On Debian and Ubuntu the group of the web server is `www-data`, which
+the service of the watcher uses as well. In the directory of the application, with `deploy` as the user of the queue workers and the scheduler:
 
 ```bash
-sudo groupadd laradar
-sudo usermod --append --groups laradar www-data          # web server
-sudo usermod --append --groups laradar deploy            # queue workers and scheduler
-sudo usermod --append --groups laradar laradar-watcher   # watcher
-sudo install --directory --group=laradar --mode=2775 storage/laradar
+sudo usermod --append --groups www-data deploy
+sudo install --directory --group=www-data --mode=2775 storage/laradar
+```
+
+**Once the watcher is installed,** which creates its user, add that one too:
+
+```bash
+sudo usermod --append --groups www-data laradar-watcher
 ```
 
 - Restart PHP, the queue workers and the watcher afterwards: a process learns its groups when it starts.
@@ -130,7 +133,7 @@ the username or email address are recorded, unless `LARADAR_IGNORE` contains `us
 
 ## The watcher and the server
 
-<!-- release: add the addresses of laradar-watcher and of the Laradar guide -->
+<!-- ADDRESS-TO-FILL-IN: link laradar-watcher and the guide of Laradar below. -->
 - **laradar-watcher** runs beside the application and sends what is in the spool. Its README explains how to install it. It takes
   `LARADAR_URL`, `LARADAR_TOKEN` and `LARADAR_SPOOL`, the full path of `storage/laradar`. The package itself needs none of the three.
 - **Laradar**, the server, stores and shows the events. Its guide covers the whole installation, and the page of an environment has its token.
