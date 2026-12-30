@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Laradar\Beacon;
 
+use Closure;
 use Illuminate\Contracts\Http\Kernel as KernelContract;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Http\Events\RequestHandled;
 use Illuminate\Foundation\Http\Kernel;
+use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Support\ServiceProvider;
 use Throwable;
 
@@ -24,9 +26,19 @@ final class BeaconServiceProvider extends ServiceProvider
             return;
         }
 
-        $this->callAfterResolving(KernelContract::class, function (KernelContract $kernel): void {
+        $this->whenResolved(KernelContract::class, $this->recordRequests(...));
+    }
+
+    /**
+     * Hook into a service as soon as the application uses it.
+     *
+     * @param  class-string  $service
+     */
+    private function whenResolved(string $service, Closure $hook): void
+    {
+        $this->callAfterResolving($service, function (object $instance) use ($hook): void {
             try {
-                $this->recordRequests($kernel);
+                $hook($instance);
             } catch (Throwable) {
                 // Never the host application's problem.
             }
@@ -49,6 +61,12 @@ final class BeaconServiceProvider extends ServiceProvider
 
         if (! in_array('query', $ignored, true)) {
             $events->listen(QueryExecuted::class, (new QueryRecorder($recorder, $faults))->queryExecuted(...));
+        }
+
+        if (! in_array('outgoing_request', $ignored, true)) {
+            $this->whenResolved(HttpFactory::class, function (HttpFactory $http) use ($recorder, $faults): void {
+                $http->globalMiddleware(new OutgoingRequestRecorder($recorder, $faults));
+            });
         }
 
         // Handlers run when a request took longer than the threshold, and every request must count,
