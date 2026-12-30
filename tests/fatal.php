@@ -11,10 +11,13 @@ declare(strict_types=1);
  */
 
 use Illuminate\Foundation\Application;
+use Illuminate\Foundation\Auth\User;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Session;
 use Laradar\Beacon\BeaconServiceProvider;
 
 require __DIR__.'/../vendor/autoload.php';
@@ -25,6 +28,13 @@ require __DIR__.'/functions.php';
 Application::configure($base)
     ->withProviders([BeaconServiceProvider::class])
     ->withRouting(using: function () use ($base): void {
+        if (getenv('SIGNED_IN') === 'resolved') {
+            Auth::setUser((new User)->forceFill(['id' => 1207, 'name' => 'Zoë', 'email' => 'zoe@example.com']));
+        } elseif (getenv('SIGNED_IN') === 'session') {
+            // As after the login of an earlier request: only the id is known, and the user takes a query.
+            Session::put(Auth::guard()->getName(), 1207);
+        }
+
         Route::get('/declared-twice/{item}', function () use ($base): void {
             DB::select('select 1');
             require "{$base}/declared-twice.php";

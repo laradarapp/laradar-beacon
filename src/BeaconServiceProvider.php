@@ -57,8 +57,15 @@ final class BeaconServiceProvider extends ServiceProvider
 
         $faults = new FaultLog(config('laradar-beacon.spool'));
         $ignored = $this->list('ignore');
-        $user = new UserRecorder;
-        $recorder = new Recorder($kernel, $this->spoolWriter(), $faults, ! in_array('request', $ignored, true));
+        $user = $this->userRecorder($faults);
+        $recorder = new Recorder(
+            $kernel,
+            $this->spoolWriter(),
+            $faults,
+            $user,
+            recordsRequests: ! in_array('request', $ignored, true),
+            recordsUsers: ! in_array('user', $ignored, true),
+        );
 
         $events = $this->app->make('events');
 
@@ -116,6 +123,18 @@ final class BeaconServiceProvider extends ServiceProvider
             config('laradar-beacon.max_files', SpoolUsage::DEFAULT_MAX_FILES),
             config('laradar-beacon.max_bytes', SpoolUsage::DEFAULT_MAX_BYTES),
         ));
+    }
+
+    private function userRecorder(FaultLog $faults): UserRecorder
+    {
+        $name = config('laradar-beacon.user_name_attribute');
+        $username = config('laradar-beacon.user_username_attribute');
+
+        return new UserRecorder(
+            $faults,
+            is_string($name) && $name !== '' ? $name : 'name',
+            is_string($username) ? $username : '',
+        );
     }
 
     /**

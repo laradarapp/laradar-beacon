@@ -37,7 +37,9 @@ final class Recorder
         private readonly Kernel $kernel,
         private readonly SpoolWriter $spool,
         private readonly FaultLog $faults,
+        private readonly UserRecorder $user,
         private readonly bool $recordsRequests = true,
+        private readonly bool $recordsUsers = true,
     ) {}
 
     /**
@@ -118,6 +120,7 @@ final class Recorder
         $this->attempt(fn () => $this->respondedAt instanceof Carbon
             ? $this->addRequest($startedAt, $this->respondedAt, $request, $response->getStatusCode())
             : null);
+        $this->attempt(fn () => $this->addUser($this->respondedAt ?? Carbon::now()));
         $this->attempt($this->write(...));
 
         $this->forget();
@@ -147,7 +150,8 @@ final class Recorder
 
             // PHP may be out of memory, so what is ready goes first and as it is.
             $this->attempt($this->write(...));
-            $this->addRequest($startedAt, Carbon::now(), $this->currentRequest(), 500);
+            $this->addRequest($startedAt, $endedAt = Carbon::now(), $this->currentRequest(), 500);
+            $this->attempt(fn () => $this->addUser($endedAt));
             $this->write();
         } catch (Throwable $fault) {
             $this->faults->report($fault);
@@ -175,7 +179,17 @@ final class Recorder
             // The system clock can be set back while a request runs.
             duration: max(0, $this->microseconds($endedAt) - $timestamp),
             status: $status,
+            user: $this->user->id(),
         ));
+    }
+
+    private function addUser(Carbon $endedAt): void
+    {
+        $fields = $this->recordsUsers ? $this->user->fields() : null;
+
+        if ($fields !== null) {
+            $this->add('user', $this->microseconds($endedAt), $fields);
+        }
     }
 
     /**

@@ -52,3 +52,17 @@ it('records a request that ends in a fatal error', function (string $uri, string
     'out of memory at once' => ['/out-of-memory/at-once', '/out-of-memory/{item}', 'Allowed memory size'],
     'out of memory little by little' => ['/out-of-memory/little-by-little', '/out-of-memory/{item}', 'Allowed memory size'],
 ]);
+
+it('records the user only when the application had looked it up', function (string $signedIn, array $types, ?string $user): void {
+    endFatally($this->directory, '/declared-twice/7', environment: ['SIGNED_IN' => $signedIn, 'SESSION_DRIVER' => 'array']);
+    rename("{$this->directory}/application/storage/laradar", "{$this->directory}/spool");
+
+    $records = records($this->directory);
+
+    expect(array_column($records, 'type'))->toBe($types)
+        ->and($records[3]['user'] ?? null)->toBe($user)
+        ->and($records[1]['user'] ?? null)->toBe($user);
+})->with([
+    'looked up' => ['resolved', ['query', 'exception', 'log', 'request', 'user'], '1207'],
+    'only a session' => ['session', ['query', 'exception', 'log', 'request'], null],
+]);

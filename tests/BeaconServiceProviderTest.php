@@ -2,8 +2,14 @@
 
 declare(strict_types=1);
 
+use Illuminate\Foundation\Auth\User;
 use Illuminate\Foundation\Http\Events\RequestHandled;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Laradar\Beacon\BeaconServiceProvider;
 use Symfony\Component\Finder\Finder;
@@ -107,6 +113,72 @@ it('records with a configuration cached before the limits existed', function ():
         ->and(glob("{$this->directory}/spool/ready/*"))->toHaveCount(1);
 });
 
+it('records every type but the ignored one', function (?string $ignored): void {
+    useDatabase();
+    config(['laradar-beacon.ignore' => $ignored, 'cache.default' => 'array']);
+    $this->enableBeacon();
+    requestOfEveryType();
+
+    $this->get('/everything')->assertOk();
+
+    expect(array_values(array_unique(array_column(records($this->directory), 'type'))))->toBe(array_values(array_diff(
+        ['query', 'outgoing_request', 'cache_event', 'exception', 'log', 'request', 'user'],
+        [$ignored],
+    )));
+})->with([null, 'request', 'query', 'outgoing_request', 'exception', 'cache_event', 'log', 'user']);
+
+it('reads every setting from a cached configuration', function (): void {
+    useDatabase();
+    $this->app->instance('config_loaded_from_cache', true);
+    config(['cache.default' => 'array', 'laradar-beacon' => [
+        'enabled' => true,
+        'spool' => "{$this->directory}/spool",
+        'max_files' => 2,
+        'max_bytes' => 1_000_000,
+        'log_level' => 'warning',
+        'ignore' => 'cache_event, query',
+        'redact' => 'iban',
+        'user_name_attribute' => 'nickname',
+        'user_username_attribute' => 'handle',
+    ]]);
+    $this->enableBeacon();
+    requestOfEveryType();
+
+    $this->get('/everything')->assertOk();
+
+    expect(array_column(records($this->directory), 'type'))->toBe(['outgoing_request', 'exception', 'log', 'log', 'request', 'user'])
+        ->and(recordsOf($this->directory, 'log')[1]['context'])->toBe(['iban' => '[redacted]', 'password' => '[redacted]'])
+        ->and(recordsOf($this->directory, 'user')[0])->toMatchArray(['name' => 'Zed', 'username' => '@zoe']);
+
+    // The first request left one chunk and the second leaves another, which is the limit.
+    foreach ([2, 2] as $chunks) {
+        ageUsage("{$this->directory}/spool");
+        $this->get('/everything')->assertOk();
+
+        expect(glob("{$this->directory}/spool/ready/*"))->toHaveCount($chunks);
+    }
+});
+
+it('falls back when the configuration was cached by an earlier version', function (): void {
+    useDatabase();
+    $this->app->instance('config_loaded_from_cache', true);
+    config(['cache.default' => 'array', 'laradar-beacon' => [
+        'enabled' => true,
+        'spool' => "{$this->directory}/spool",
+        'max_files' => 250_000,
+        'max_bytes' => 5_368_709_120,
+    ]]);
+    $this->enableBeacon();
+    requestOfEveryType();
+
+    $this->get('/everything')->assertOk();
+
+    expect(array_column(records($this->directory), 'type'))
+        ->toBe(['query', 'outgoing_request', 'cache_event', 'exception', 'log', 'log', 'log', 'request', 'user'])
+        ->and(recordsOf($this->directory, 'log')[2]['context'])->toBe(['iban' => 'NL00', 'password' => '[redacted]'])
+        ->and(recordsOf($this->directory, 'user')[0])->toMatchArray(['name' => 'Zoë', 'username' => 'zoe@example.com']);
+});
+
 it('is enabled by LARADAR_ENABLED=true', function (): void {
     putenv('LARADAR_ENABLED=true');
 
@@ -130,3 +202,24 @@ it('leaves the application alone when it cannot be wired', function (): void {
 
     $this->get('/hello')->assertOk()->assertSee('hello');
 });
+
+/**
+ * A route that leaves at least one record of every type.
+ */
+function requestOfEveryType(): void
+{
+    Http::fake();
+    Route::get('/everything', function (): string {
+        Auth::setUser((new User)->forceFill([
+            'id' => 1207, 'name' => 'Zoë', 'email' => 'zoe@example.com', 'nickname' => 'Zed', 'handle' => '@zoe',
+        ]));
+        DB::select('select 1');
+        Http::get('https://example.com/');
+        Cache::get('products');
+        report(new DomainException('Out of stock'));
+        Log::debug('A detail.');
+        Log::warning('A warning.', ['iban' => 'NL00', 'password' => 'marker']);
+
+        return 'everything';
+    });
+}

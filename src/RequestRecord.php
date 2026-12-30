@@ -56,9 +56,10 @@ final readonly class RequestRecord
      * The type's own fields, in the order of the format specification.
      *
      * @param  int  $duration  Microseconds from the start until the response was ready
+     * @param  string  $user  Id of the signed-in user, or empty for a guest
      * @return array<string, int|string>
      */
-    public function fields(int $duration, int $status): array
+    public function fields(int $duration, int $status, string $user): array
     {
         return [
             'duration' => $duration,
@@ -66,6 +67,7 @@ final readonly class RequestRecord
             'domain' => Text::clean($this->domain, self::MAX_DOMAIN_BYTES),
             'path' => Text::clean($this->path, self::MAX_PATH_BYTES),
             'status' => $status,
+            ...($user === '' ? [] : ['user' => $user]),
         ];
     }
 
