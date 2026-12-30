@@ -6,12 +6,16 @@ use GuzzleHttp\Psr7\Response;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response as ClientResponse;
+use Illuminate\Process\Exceptions\ProcessTimedOutException;
+use Illuminate\Process\ProcessResult;
 use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Queue\MaxAttemptsExceededException;
 use Illuminate\Queue\TimeoutExceededException;
 use Illuminate\Support\Facades\DB;
 use Laradar\Beacon\Text;
 use Symfony\Component\Console\Exception\CommandNotFoundException;
+use Symfony\Component\Process\Exception\ProcessTimedOutException as SymfonyProcessTimedOutException;
+use Symfony\Component\Process\Process;
 
 it('leaves ordinary text alone', function (string $text): void {
     expect(Text::clean($text, 100))->toBe($text);
@@ -202,6 +206,17 @@ it('names a scheduled command that failed, and nothing else of its line', functi
     'without the ending' => ['Scheduled command [php artisan orders:export mark', 'Scheduled command [orders:export'],
     'two of them' => ['Scheduled command [a marker] failed with exit code [1]. Scheduled command [b marker] failed with exit code [2].', 'Scheduled command [a] failed with exit code [2].'],
 ]);
+
+it('rebuilds the message of a process that ran out of time, however long its command line', function (): void {
+    $timeout = new SymfonyProcessTimedOutException(
+        new Process(['sleep', str_repeat('marker ', 20_000)], timeout: 5),
+        SymfonyProcessTimedOutException::TYPE_GENERAL,
+    );
+    $message = 'The process "sleep" exceeded the timeout of 5 seconds.';
+
+    expect(Text::message($timeout, 8192))->toBe($message)
+        ->and(Text::message(new ProcessTimedOutException($timeout, new ProcessResult($timeout->getProcess())), 8192))->toBe($message);
+});
 
 it('cuts what is long or only looks like the message of a process', function (string $text, string $clean): void {
     expect(Text::clean($text, 8192))->toBe($clean);
