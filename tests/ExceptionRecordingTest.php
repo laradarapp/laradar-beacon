@@ -127,6 +127,16 @@ it('tells failing queries on different lines apart', function (): void {
     ]);
 });
 
+it('does not take its own code for that of the application', function (): void {
+    Http::preventStrayRequests();
+    $base = $this->useApplicationFiles(['app/Orders.php' => "\nreturn fn () => Illuminate\\Support\\Facades\\Http::get('https://example.com/');"]);
+    Route::get('/orders', require "{$base}/app/Orders.php");
+
+    $this->get('/orders')->assertStatus(500);
+
+    expect(recordsOf($this->directory, 'exception')[0])->toMatchArray(['file' => 'app/Orders.php', 'line' => 3]);
+});
+
 it('never writes an absolute path', function (): void {
     $base = $this->useApplicationFiles(['app/Orders.php' => <<<'PHP'
         return function () {
