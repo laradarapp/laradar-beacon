@@ -15,6 +15,15 @@ function time(): int
     return Fakes::$time ?? \time();
 }
 
+function microtime(bool $asFloat): string|float
+{
+    if (Fakes::$clock !== null) {
+        (Fakes::$clock)();
+    }
+
+    return \microtime($asFloat);
+}
+
 /** @return resource|false */
 function opendir(string $directory)
 {

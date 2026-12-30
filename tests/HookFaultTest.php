@@ -1,0 +1,96 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Auth\GenericUser;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Route;
+use Laradar\Beacon\FaultLog;
+use Laradar\Beacon\Tests\Fakes;
+
+it('leaves the application alone when a hook fails', function (Closure $action): void {
+    $outcome = function () use ($action): array {
+        useDatabase();
+        config(['cache.default' => 'array']);
+        Http::fake(['*' => Http::failedConnection()]);
+        Route::get('/action', fn () => $action() ?? 'done');
+
+        @unlink("{$this->directory}/laravel.log");
+        $response = $this->get('/action');
+
+        return [
+            $response->getStatusCode(),
+            $response->getContent(),
+            // Without the time and the trace, and without what the package says about itself.
+            array_map(fn (string $line): string => substr($line, 22), array_values(preg_grep(
+                '/^\[(?!.*'.preg_quote(FaultLog::PREFIX, '/').')/',
+                $this->logLines(),
+            ))),
+        ];
+    };
+
+    $without = $outcome();
+
+    $this->refreshApplication();
+    $this->enableBeacon();
+    Fakes::$clock = fn () => throw new LogicException('The clock is broken.');
+    $with = $outcome();
+
+    expect(preg_grep('/'.preg_quote(FaultLog::PREFIX, '/').'LogicException/', $this->logLines()))->toHaveCount(1)
+        ->and($with)->toBe($without)
+        // What did not fail is still recorded.
+        ->and(array_column(recordsOf($this->directory, 'request'), 'path'))->toBe(['/action']);
+})->with([
+    'query' => [fn () => DB::select('select 1 as "a"')],
+    'outgoing request' => [fn () => rescue(fn () => Http::get('https://example.com/'), fn (Throwable $exception) => $exception::class, report: false)],
+    'unhandled exception' => [fn () => throw new DomainException('Out of stock')],
+    'handled exception' => [fn () => report(new DomainException('Out of stock'))],
+    'cache event' => [fn () => Cache::get('products', 'none')],
+    'log' => [fn () => Log::warning('A line.')],
+]);
+
+it('leaves the application alone when the user cannot be read', function (Closure $user, array $types): void {
+    $this->enableBeacon();
+    Route::get('/hello', function () use ($user): string {
+        Auth::setUser($user());
+
+        return 'hello';
+    });
+
+    $this->get('/hello')->assertOk()->assertSee('hello');
+
+    expect(array_column(records($this->directory), 'type'))->toBe($types)
+        ->and($this->logLines())->toHaveCount(1)
+        ->and($this->logLines()[0])->toContain(FaultLog::PREFIX.'LogicException');
+})->with([
+    'the name' => [fn () => new class(['id' => 1]) extends GenericUser
+    {
+        public function __isset($key): bool
+        {
+            throw new LogicException;
+        }
+    }, ['request']],
+    'the id' => [fn () => new class([]) extends GenericUser
+    {
+        public function getAuthIdentifier(): never
+        {
+            throw new LogicException;
+        }
+    }, ['request']],
+]);
+
+it('leaves the output alone when the shutdown function fails', function (): void {
+    $without = endFatally($this->directory, '/declared-twice/7', enabled: false, environment: ['BREAK_CLOCK' => '1']);
+    $with = endFatally($this->directory, '/declared-twice/7', environment: ['BREAK_CLOCK' => '1']);
+    $log = file_get_contents("{$this->directory}/application/storage/logs/laravel.log");
+    rename("{$this->directory}/application/storage/laradar", "{$this->directory}/spool");
+    array_map(rmdir(...), $this->faultMarkers("{$this->directory}/application/storage/laradar"));
+
+    expect($with)->toContain('Server Error')->toBe($without)
+        ->and($log)->toContain(FaultLog::PREFIX.'LogicException')
+        ->and(array_column(records($this->directory), 'type'))->toBe(['query', 'exception', 'log']);
+});

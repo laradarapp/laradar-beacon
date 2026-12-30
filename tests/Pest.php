@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use Illuminate\Filesystem\Filesystem;
+use Illuminate\Support\Facades\Process;
 use Laradar\Beacon\SpoolUsage;
 use Laradar\Beacon\SpoolWriter;
 use Laradar\Beacon\Tests\TestCase;
@@ -107,4 +109,31 @@ function spoolBytes(string $directory): string
     }
 
     return $bytes;
+}
+
+/**
+ * Handle one request in a process of its own. Gives what that process printed.
+ *
+ * @param  array<string, string>  $environment
+ */
+function endFatally(string $directory, string $uri, bool $enabled = true, array $environment = []): string
+{
+    $base = "{$directory}/application";
+
+    foreach (['bootstrap/cache', 'storage/logs', 'storage/framework/views'] as $path) {
+        (new Filesystem)->ensureDirectoryExists("{$base}/{$path}");
+    }
+
+    file_put_contents("{$base}/declared-twice.php", "<?php\n\nfunction declared_twice() {}\nfunction declared_twice() {}\n");
+
+    return Process::env([
+        'APP_ENV' => 'production',
+        'APP_DEBUG' => 'false',
+        'APP_RUNNING_IN_CONSOLE' => 'false',
+        'DB_CONNECTION' => 'sqlite',
+        'DB_DATABASE' => ':memory:',
+        'LOG_CHANNEL' => 'single',
+        'LARADAR_ENABLED' => $enabled ? 'true' : 'false',
+        ...$environment,
+    ])->run([PHP_BINARY, '-d', 'display_errors=0', '-d', 'log_errors=0', __DIR__.'/fatal.php', $base, $uri])->output();
 }

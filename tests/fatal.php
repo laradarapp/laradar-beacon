@@ -14,6 +14,7 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Auth\User;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
@@ -56,6 +57,10 @@ Application::configure($base)
         // As a reporting service might do. It replaces what error_get_last() returns.
         $exceptions->report(function (Throwable $exception): void {
             @file_get_contents('/missing');
+
+            if (getenv('BREAK_CLOCK')) {
+                Carbon::setTestNow(fn () => throw new LogicException('The clock is broken.'));
+            }
         });
     })
     ->create()

@@ -17,9 +17,13 @@ final class Fakes
     /** Called with the path of each directory that is about to be listed. */
     public static ?Closure $listing = null;
 
+    /** Called whenever the package asks for the exact time, which every hook does. */
+    public static ?Closure $clock = null;
+
     public static function reset(): void
     {
         self::$time = null;
         self::$listing = null;
+        self::$clock = null;
     }
 }
