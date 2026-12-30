@@ -12,7 +12,8 @@ memory, three cache reads and one log line with a context. OPcache is on and its
 **These are macOS figures. Linux figures are owed:** the budget is meant for a Linux server with a local disk and spare CPU.
 
 Apple M4, 10 cores, macOS, 30 December 2026. The machine was busy with other work, so times are pessimistic. The benchmark
-ran four times with each PHP version within 13 minutes, one run at a time. These are all of them, with the load average of
+ran five times with each PHP version, one run at a time: four within 13 minutes, and the fifth after a small later
+change. These are all of them, with the load average of
 the last minute before and after each.
 
 | PHP | Run | Load | 100 records, budget 0.25 ms | 500 records, budget 1 ms |
@@ -21,23 +22,25 @@ the last minute before and after each.
 | 8.3.38 | 2 | 3.5 to 3.6 | 0.244 ms | **1.181 ms, over** |
 | 8.3.38 | 3 | 7.2 to 9.6 | 0.236 ms | **1.162 ms, over** |
 | 8.3.38 | 4 | 25.5 to 15.2 | 0.232 ms | **1.106 ms, over** |
+| 8.3.38 | 5 | 7.6 to 6.9 | 0.250 ms | **1.109 ms, over** |
 | 8.4.29 | 1 | 4.6 to 4.4 | 0.208 ms | 0.952 ms |
 | 8.4.29 | 2 | 2.7 to 5.3 | 0.213 ms | **1.144 ms, over** |
 | 8.4.29 | 3 | 8.6 to 36.3 | 0.246 ms | **1.050 ms, over** |
 | 8.4.29 | 4 | 11.4 to 9.8 | **0.258 ms, over** | **1.055 ms, over** |
+| 8.4.29 | 5 | 6.9 to 6.6 | 0.216 ms | 0.974 ms |
 
-That is the time in the request, without writes. **For 500 records it is over budget** in seven of eight runs, typically
-1.13 ms with PHP 8.3 and 1.05 ms with 8.4. For 100 records it is typically 0.24 ms and 0.23 ms, just within budget.
+That is the time in the request, without writes. **For 500 records it is over budget** in eight of ten runs, typically
+1.11 ms with PHP 8.3 and 1.05 ms with 8.4. For 100 records it is typically 0.24 ms and 0.22 ms, just within budget.
 In the third run of each version, some of the five measurements were disturbed by other work, by up to 118 ms.
 
-Everything else was within budget in every run. The lowest and highest of the four:
+Everything else was within budget in every run. The lowest and highest of the five:
 
 | Shape | Figure | Budget | PHP 8.3.38 | PHP 8.4.29 |
 | --- | --- | --- | --- | --- |
 | 500 ordinary records | each write during the request | 1 ms | 0.199 to 0.297 ms | 0.196 to 0.292 ms |
-| 1 MB | each write during the request | 5 ms | 0.273 to 0.393 ms | 0.268 to 0.411 ms |
+| 1 MB | each write during the request | 5 ms | 0.273 to 0.409 ms | 0.268 to 0.411 ms |
 | 100 records | after the response | 0.5 ms | 0.189 to 0.213 ms | 0.187 to 0.217 ms |
-| Just under 1 MB | after the response | 5 ms | 0.301 to 0.444 ms | 0.304 to 0.498 ms |
+| Just under 1 MB | after the response | 5 ms | 0.301 to 0.451 ms | 0.304 to 0.498 ms |
 | 500 records | extra peak memory | 1 MB | 0.122 MB | 0.122 MB |
 | Just under 1 MB | extra peak memory | 4 MB | 0.993 MB | 0.993 MB |
 
