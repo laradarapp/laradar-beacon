@@ -13,6 +13,7 @@ use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
 use function in_array;
+use function is_string;
 use function json_encode;
 use function max;
 use function strlen;
@@ -69,12 +70,12 @@ final class Recorder
      * The fields that every type starts with are plain numbers and ids, so they need no encoder. That saves
      * a third of the time, for something done hundreds of times in a request.
      *
-     * @param  array<string, mixed>  $fields  The type's own fields, in the order of the format specification
+     * @param  array<string, mixed>|string  $fields  The type's own fields, in the order of the format specification, or those encoded
      */
-    public static function line(string $type, int $timestamp, string $traceId, string $executionId, array $fields): string
+    public static function line(string $type, int $timestamp, string $traceId, string $executionId, array|string $fields): string
     {
         return "{\"v\":1,\"type\":\"{$type}\",\"timestamp\":{$timestamp},\"trace_id\":\"{$traceId}\",\"execution_id\":\"{$executionId}\","
-            .substr(self::encode($fields), 1)."\n";
+            .substr(is_string($fields) ? $fields : self::encode($fields), 1)."\n";
     }
 
     /**
@@ -118,11 +119,12 @@ final class Recorder
      * Add a record to those of the current request, if there is one.
      *
      * @param  int  $timestamp  Microseconds since the Unix epoch
-     * @param  array<string, mixed>  $fields  The type's own fields, in the order of the format specification
+     * @param  array<string, mixed>|string  $fields  The type's own fields, in the order of the format specification, or those encoded
      */
-    public function add(string $type, int $timestamp, array $fields): void
+    public function add(string $type, int $timestamp, array|string $fields): void
     {
-        if (! $this->isRecording()) {
+        // As in isRecording(), without the call: this runs for every record.
+        if (! $this->kernel->requestStartedAt() instanceof Carbon) {
             return;
         }
 

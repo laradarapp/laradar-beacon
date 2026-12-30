@@ -58,37 +58,31 @@ final readonly class LogRecorder
 
             $error = $this->queryError($event->context);
 
-            $this->recorder->add('log', Recorder::now(), [
+            $timestamp = Recorder::now();
+            $fields = [
                 'level' => Text::clean((string) $event->level, self::MAX_LEVEL_BYTES),
                 'message' => $error instanceof QueryException
                     ? Text::message($error, self::MAX_MESSAGE_BYTES)
                     : Text::clean($message, self::MAX_MESSAGE_BYTES),
-                'context' => $this->context($event->context),
+                'context' => (object) $this->redactor->redact($event->context),
                 'execution_type' => 'request',
                 'execution_name' => $this->recorder->requestName(),
-            ]);
+            ];
+            $encoded = Recorder::encode($fields);
+
+            // The context is measured by itself only when the whole is too large for it.
+            if (strlen($encoded) > self::MAX_CONTEXT_BYTES) {
+                $bytes = strlen(Recorder::encode($fields['context']));
+
+                if ($bytes > self::MAX_CONTEXT_BYTES) {
+                    $encoded = Recorder::encode([...$fields, 'context' => ['_laradar' => 'context too large', 'bytes' => $bytes]]);
+                }
+            }
+
+            $this->recorder->add('log', $timestamp, $encoded);
         } catch (Throwable $fault) {
             $this->faults->report($fault);
         }
-    }
-
-    /**
-     * The context as the format wants it: always an object, and replaced whole when it is too large.
-     *
-     * @param  array<mixed>  $context
-     */
-    private function context(array $context): object
-    {
-        if ($context === []) {
-            return (object) [];
-        }
-
-        $redacted = (object) $this->redactor->redact($context);
-        $bytes = strlen(Recorder::encode($redacted));
-
-        return $bytes > self::MAX_CONTEXT_BYTES
-            ? (object) ['_laradar' => 'context too large', 'bytes' => $bytes]
-            : $redacted;
     }
 
     /**

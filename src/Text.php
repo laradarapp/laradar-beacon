@@ -35,10 +35,11 @@ final class Text
         }
 
         // Nearly every text ends here, and there are many in a request. Without a slash there is no URL and no path.
+        // No search starts with a space, because it would stop at each one of a query.
         if (strlen($text) <= $maxBytes
             && ! str_contains($text, '/')
             && ! str_contains($text, 'SQLSTATE[')
-            && ! str_contains($text, ' (Connection: ')) {
+            && ! str_contains($text, '(Connection: ')) {
             return $text;
         }
 
