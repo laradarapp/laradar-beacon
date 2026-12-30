@@ -75,6 +75,20 @@ it('writes nothing for a request when requests are ignored', function (string $i
     'an unknown type' => ['requests', 1],
 ]);
 
+it('takes a list as text or as an array', function (mixed $ignore, mixed $redact): void {
+    config(['laradar-beacon.ignore' => $ignore, 'laradar-beacon.redact' => $redact]);
+    $this->enableBeacon();
+    Route::get('/hello', fn () => Log::info('A line.', ['IBAN' => 'marker', 'pin_code' => 'marker']) ?? 'hello');
+
+    $this->get('/hello')->assertOk();
+
+    expect(array_column(records($this->directory), 'type'))->toBe(['log'])
+        ->and(records($this->directory)[0]['context'])->toBe(['IBAN' => '[redacted]', 'pin_code' => '[redacted]']);
+})->with([
+    'text' => ['user, Request', ' iban,PIN'],
+    'an array' => [['user', ' Request', null], ['iban', 'PIN', 7, '']],
+]);
+
 it('takes the spool limits from the environment', function (): void {
     putenv('LARADAR_SPOOL_MAX_FILES=5');
     putenv('LARADAR_SPOOL_MAX_BYTES=1000000');

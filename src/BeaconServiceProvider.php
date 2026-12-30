@@ -13,6 +13,7 @@ use Illuminate\Foundation\Http\Events\RequestHandled;
 use Illuminate\Foundation\Http\Kernel;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Arr;
 use Illuminate\Support\ServiceProvider;
 use Symfony\Component\ErrorHandler\Error\FatalError;
 use Throwable;
@@ -148,7 +149,7 @@ final class BeaconServiceProvider extends ServiceProvider
     }
 
     /**
-     * The lower-case names in a setting that lists them separated by commas.
+     * The lower-case names in a setting that lists them separated by commas, or as an array in a published file.
      *
      * @return list<string>
      */
@@ -156,9 +157,9 @@ final class BeaconServiceProvider extends ServiceProvider
     {
         $names = config("laradar-beacon.{$setting}");
 
-        return is_string($names) ? array_values(array_filter(array_map(
+        return array_values(array_filter(array_map(
             fn (string $name): string => mb_strtolower(trim($name)),
-            explode(',', $names),
-        ), fn (string $name): bool => $name !== '')) : [];
+            is_string($names) ? explode(',', $names) : array_filter(Arr::wrap($names), is_string(...)),
+        ), fn (string $name): bool => $name !== ''));
     }
 }
