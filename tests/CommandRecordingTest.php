@@ -204,6 +204,27 @@ it('records nothing that was typed', function (string $line, bool $isKnown): voi
     'an unknown command' => ['orders:marker marker', false],
 ]);
 
+it('records nothing that was typed where the application copies the message', function (string $line, string $message): void {
+    Artisan::command('orders:inner', fn () => null);
+    Artisan::command('orders:show {order}', fn () => null);
+    Artisan::command('orders:export', function () use ($line): void {
+        try {
+            Artisan::call($line);
+        } catch (Throwable $error) {
+            Log::error($error->getMessage(), ['json' => json_encode([$error->getMessage()])]);
+        }
+    });
+
+    $this->kernel->handle(new StringInput('orders:export'), new BufferedOutput);
+
+    expect(recordsOf($this->directory, 'log')[0]['message'])->toBe($message)
+        ->and(spoolBytes($this->directory))->not->toContain('marker')
+        ->and(implode('', $this->logLines()))->toContain($message);
+})->with([
+    'none expected' => ['orders:inner marker', 'No arguments expected for "orders:inner" command, got "'],
+    'one too many' => ['orders:show 7 marker', 'Too many arguments to "orders:show" command, expected arguments "'],
+]);
+
 it('writes records while a long command still runs', function (): void {
     $base = consoleApplication($this->directory);
     $process = console($base, ['orders:watch', '7'])->start();

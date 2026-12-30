@@ -17,6 +17,7 @@ use Illuminate\Queue\WorkerOptions;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -25,6 +26,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Laradar\Beacon\Tests\Fakes;
+use Laradar\Beacon\Text;
 use Symfony\Component\Console\Input\StringInput;
 use Symfony\Component\Console\Output\BufferedOutput;
 
@@ -333,6 +335,49 @@ it('records no text that the application calls a job by', function (Closure $que
     'the options of a command' => [fn () => Artisan::queue('orders:export marker --token=marker')],
 ]);
 
+it('records no such text where the application copies the message of a failure', function (Closure $queue): void {
+    Queue::failing(function (JobFailed $event): void {
+        $message = $event->exception->getMessage();
+        Log::error("Job failed: {$message}", ['json' => json_encode([$message]), 'trace' => (string) $event->exception]);
+        Cache::get("failures:{$message}");
+    });
+    app(ExceptionHandler::class)->reportable(fn (MaxAttemptsExceededException $exception) => Log::error("Reported: {$exception->getMessage()}") ?? null);
+    $queue();
+    DB::table('jobs')->update(['attempts' => 9]);
+
+    runNextJob(maxTries: 1);
+
+    $class = recordsOf($this->directory, 'job_attempt')[0]['class'];
+    $messages = array_column(recordsOf($this->directory, 'log'), 'message');
+
+    expect($messages)->toContain("Job failed: {$class} has been attempted too many times.", "Reported: {$class} has been attempted too many times.")
+        ->and(array_column(recordsOf($this->directory, 'cache_event'), 'key'))->toContain("failures:{$class} has been attempted too many times.")
+        ->and(spoolBytes($this->directory))->not->toContain('marker')
+        ->and(implode('', $this->logLines()))->toContain('Job failed: ', 'Reported: ', 'marker');
+
+    // The name belongs to that job alone.
+    dispatch(new RecordedJob(fn () => Log::info('import "all" for 7/marker')));
+    runNextJob();
+
+    expect(array_column(recordsOf($this->directory, 'log'), 'message'))->toContain('import "all" for 7/marker');
+})->with([
+    'a display name' => [fn () => dispatch(new NamedJob)],
+    'the name of a closure' => [fn () => dispatch(fn () => null)->name('marker')],
+    'the options of a command' => [fn () => Artisan::queue('orders:export marker --token=marker')],
+]);
+
+it('forgets the display name of a job within another when it is over', function (): void {
+    dispatch(new RecordedJob(function (): void {
+        dispatch_sync(new NamedJob);
+        Log::info('import "all" for 7/marker');
+    }));
+
+    runNextJob();
+
+    expect(recordsOf($this->directory, 'log')[0]['message'])->toBe('import "all" for 7/marker')
+        ->and(Text::clean('import "all" for 7/marker'))->toBe('import "all" for 7/marker');
+});
+
 it('records only the attempts of a batch on a database queue', function (): void {
     // Laravel inserts such jobs together and announces none of them as queued.
     Schema::create('job_batches', function ($table): void {
@@ -406,8 +451,13 @@ final class NamedJob implements ShouldQueue
 
     public function displayName(): string
     {
-        return 'import for marker';
+        return 'import "all" for 7/marker';
     }
 
     public function handle(): void {}
+
+    public function failed(Throwable $exception): void
+    {
+        Log::error($exception->getMessage());
+    }
 }

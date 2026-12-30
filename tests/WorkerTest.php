@@ -56,11 +56,11 @@ it('records a job once when its timeout is thrown and it will run again', functi
 it('records nothing of the command line of a queued command that times out', function (): void {
     console($this->base, ['jobs:queue-command'])->run();
 
-    console($this->base, work(1), ['THROW_ON_TIMEOUT' => '1'])->run();
+    console($this->base, work(1), ['THROW_ON_TIMEOUT' => '1', 'LOG_FAILURES' => '1'])->run();
 
     expect(recordsOf($this->directory, 'job_attempt')[0])->toMatchArray(['class' => 'orders:sleep', 'outcome' => 'failed'])
         ->and(recordsOf($this->directory, 'exception')[0]['message'])->toBe('orders:sleep has timed out.')
-        ->and(recordsOf($this->directory, 'log')[0]['message'])->toBe('orders:sleep has timed out.')
+        ->and(array_column(recordsOf($this->directory, 'log'), 'message'))->toBe(['Job failed: orders:sleep has timed out.', 'orders:sleep has timed out.'])
         ->and(spoolBytes($this->directory))->not->toContain('marker')
         ->and(file_get_contents("{$this->base}/storage/logs/laravel.log"))->toContain('marker');
 });

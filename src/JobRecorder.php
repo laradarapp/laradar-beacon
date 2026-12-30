@@ -78,6 +78,11 @@ final class JobRecorder
             }
 
             $this->attempts[$job] = new JobAttempt($fields, hrtime(true), $isExecution);
+            $displayName = $job->payload()['displayName'] ?? null;
+
+            if (is_string($displayName)) {
+                Text::renameJob(spl_object_id($job), $displayName, $fields['class']);
+            }
         } catch (Throwable $fault) {
             $this->faults->report($fault);
         }
@@ -194,7 +199,10 @@ final class JobRecorder
         }
 
         if ($attempt->isExecution) {
+            // What is reported about it later still quotes its display name.
             $this->user->add($endedAt, afterFatalError: $isInterrupted);
+        } else {
+            Text::forgetJob(spl_object_id($job));
         }
     }
 

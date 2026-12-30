@@ -43,12 +43,52 @@ final class Text
     private const array SIGNS = [
         'SQLSTATE[', '(Connection: ', 'DETAIL:', "Duplicate entry '",
         'HTTP request returned status code ', 'resulted in a `', 'The ', 'Scheduled command [',
+        'No arguments expected', 'Too many arguments',
     ];
 
     /** The base path that the pattern is for. It is the same for every request of a process. */
     private static ?string $basePath = null;
 
     private static ?string $basePathPattern = null;
+
+    /** @var array<int, array{list<string>, string}> The names that open jobs must not be called by, and those they are recorded under */
+    private static array $jobNames = [];
+
+    /**
+     * Call a job by the name it is recorded under in every text from now on. Its display name may be the application's
+     * own text or a whole command line, and Laravel quotes it in messages that the application copies.
+     *
+     * @param  int  $job  What tells the job from others
+     */
+    public static function renameJob(int $job, string $displayName, string $name): void
+    {
+        $displayName = mb_scrub($displayName, 'UTF-8');
+
+        // A part of the recorded name gives nothing away.
+        if (str_contains($name, $displayName)) {
+            return;
+        }
+
+        self::$jobNames[$job] = [array_values(array_unique([
+            $displayName,
+            substr((string) json_encode($displayName), 1, -1),
+            substr((string) json_encode($displayName, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), 1, -1),
+        ])), $name];
+    }
+
+    /**
+     * The job is over, and nothing speaks of it any more.
+     *
+     * @param  int|null  $job  All of them unless given
+     */
+    public static function forgetJob(?int $job = null): void
+    {
+        if ($job === null) {
+            self::$jobNames = [];
+        } else {
+            unset(self::$jobNames[$job]);
+        }
+    }
 
     /**
      * Free text, such as a message or a trace: safe as below, and without the application's base path.
@@ -91,6 +131,13 @@ final class Text
             $text = mb_scrub($text, 'UTF-8');
         }
 
+        if (self::$jobNames !== []) {
+            // Before the other rules, which could leave only a part of such a name.
+            foreach (self::$jobNames as [$displayNames, $name]) {
+                $text = str_replace($displayNames, $name, $text);
+            }
+        }
+
         // Nearly every text ends here, and there are many in a request. Every rule needs a slash, a capital letter
         // or a backtick.
         if (strlen($text) <= $maxBytes && ! str_contains($text, '/')
@@ -98,7 +145,7 @@ final class Text
             return $text;
         }
 
-        return self::cut(self::withoutUrls(self::withoutDatabaseValues(self::withoutSourceCode(self::withoutResponseBody(self::withoutRequestPath(self::withoutProcess(self::withoutCommandLine($text))))))), $maxBytes);
+        return self::cut(self::withoutUrls(self::withoutDatabaseValues(self::withoutSourceCode(self::withoutResponseBody(self::withoutRequestPath(self::withoutArguments(self::withoutProcess(self::withoutCommandLine($text)))))))), $maxBytes);
     }
 
     /**
@@ -237,6 +284,19 @@ final class Text
                 '/(The process \\\\*+")(?:(.*)(\\\\*+" exceeded the timeout of [\d.]*+ seconds\.).*|(.{32768,}))/s',
             ],
             fn (array $line): string => $line[1].CommandName::inShell($line[4] ?? $line[2]).($line[3] ?? ''),
+            $text,
+            1,
+        );
+    }
+
+    /**
+     * Symfony's messages for too many arguments, where they were copied. The first ends with what was typed.
+     */
+    private static function withoutArguments(string $text): string
+    {
+        return (string) preg_replace(
+            '/((?:No arguments expected|Too many arguments)(?: (?:for|to) \\\\*+"[^"]*+" command)?+, (?:got|expected arguments) \\\\*+").*/s',
+            '$1',
             $text,
             1,
         );

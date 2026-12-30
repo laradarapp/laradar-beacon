@@ -419,6 +419,7 @@ final class Recorder
         $this->count = 0;
         $this->endedFatally = false;
         $this->redactor->forget();
+        Text::forgetJob();
     }
 
     /**

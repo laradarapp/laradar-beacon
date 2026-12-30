@@ -16,6 +16,7 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Auth\User;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Worker;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
@@ -87,6 +88,10 @@ $app = Application::configure(dirname($_SERVER['SCRIPT_FILENAME']))
 
 $app->booted(function (): void {
     Worker::$killOnTimeout = ! getenv('THROW_ON_TIMEOUT');
+
+    if (getenv('LOG_FAILURES')) {
+        Queue::failing(fn (JobFailed $event) => Log::error("Job failed: {$event->exception->getMessage()}"));
+    }
 
     Artisan::command('jobs:queue {does*} {--connection=database}', function (array $does, string $connection): void {
         foreach ($does as $one) {
