@@ -8,6 +8,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\RequestException;
 use Throwable;
 
+use function intdiv;
 use function mb_check_encoding;
 use function preg_match;
 use function str_contains;
@@ -21,6 +22,10 @@ use function substr;
 final class Text
 {
     private const string REDACTED = '[redacted]';
+
+    private const int MIN_WINDOW_BYTES = 65_536;
+
+    private const int MAX_LAST_WORD_BYTES = 16_384;
 
     /** What a text without a slash has when a rule applies to it. needsRules() relies on the capital letters and the backtick. */
     private const array SIGNS = [
@@ -38,6 +43,8 @@ final class Text
      */
     public static function clean(string $text, int $maxBytes = PHP_INT_MAX): string
     {
+        $text = self::window($text, $maxBytes);
+
         return str_contains($text, '/')
             ? self::cut(self::withoutBasePath(self::identifier($text)), $maxBytes)
             : self::identifier($text, $maxBytes);
@@ -52,6 +59,8 @@ final class Text
      */
     public static function identifier(string $text, int $maxBytes = PHP_INT_MAX): string
     {
+        $text = self::window($text, $maxBytes);
+
         if (! mb_check_encoding($text, 'UTF-8')) {
             $text = mb_scrub($text, 'UTF-8');
         }
@@ -89,6 +98,28 @@ final class Text
         } while (($exception = $exception->getPrevious()) instanceof Throwable);
 
         return null;
+    }
+
+    /**
+     * The start of a very long text, which is all that can end up in the record. The rules take a while for megabytes.
+     *
+     * They make text shorter, so this leaves them four times as much as is recorded, and at least 64 KB. A sign cut
+     * off at the end takes with it what follows it. A path there might no longer be recognised, so the end is moved
+     * back to before the last word.
+     */
+    private static function window(string $text, int $maxBytes): string
+    {
+        $length = strlen($text);
+
+        if ($length <= self::MIN_WINDOW_BYTES || intdiv($length, 4) <= $maxBytes) {
+            return $text;
+        }
+
+        $text = self::cut($text, max(self::MIN_WINDOW_BYTES, 4 * $maxBytes));
+        $end = max(strrpos($text, ' '), strrpos($text, "\n"), strrpos($text, '"'));
+
+        // One word of so many bytes is no path that a server would accept.
+        return $end !== false && strlen($text) - $end <= self::MAX_LAST_WORD_BYTES ? substr($text, 0, $end) : $text;
     }
 
     /**
@@ -147,12 +178,12 @@ final class Text
 
     /**
      * Laravel's messages for an unknown path and for a wrong method quote the path that was asked for. It is raw,
-     * so there is no white space in it.
+     * so there is no white space in it. The text may end within the first message, where window() cut it.
      */
     private static function withoutRequestPath(string $text): string
     {
         return (string) preg_replace(
-            ['/(The route )\S*+(?= could not be found)/', '/(method is not supported for route )\S*+/'],
+            ['/(The route )\S*+(?= could not be found| could not be\z| could not\z| could\z|\z)/', '/(method is not supported for route )\S*+/'],
             ['$1'.self::REDACTED, '$1'.self::REDACTED.'.'],
             $text,
         );
@@ -163,7 +194,7 @@ final class Text
         // Without a connection there is a driver code as well, but the SQLSTATE is always the first of these.
         $code = ($error->errorInfo[0] ?? null) ?: $error->getCode();
 
-        return self::cut("SQLSTATE[{$code}] ".self::identifier($error->getSql()), $maxBytes);
+        return self::cut("SQLSTATE[{$code}] ".self::identifier($error->getSql(), $maxBytes), $maxBytes);
     }
 
     /**

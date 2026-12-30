@@ -135,6 +135,7 @@ it('drops the path that was asked for', function (string $text, string $clean): 
         'The route a could not be found. The route b could not be found.',
         'The route [redacted] could not be found. The route [redacted] could not be found.',
     ],
+    'cut short' => ['The route marker could not', 'The route [redacted] could not'],
     'another sentence' => ['The route is closed.', 'The route is closed.'],
 ]);
 
@@ -224,3 +225,31 @@ it('takes one line of the message of a failed response', function (): void {
 
     expect(Text::message($exception, 1000))->toBe('Payment refused');
 });
+
+it('takes ten megabytes of text without delay', function (string $text): void {
+    $startedAt = hrtime(true);
+
+    expect(Text::clean($text, 8192))->not->toContain('marker')
+        ->and(Text::identifier($text, 32_768))->not->toContain('marker')
+        ->and(hrtime(true) - $startedAt)->toBeLessThan(100_000_000);
+})->with([
+    'many urls' => [fn () => str_repeat('https://example.com/marker ', 400_000)],
+    'invalid bytes' => [fn () => str_repeat("\xB1/", 5 * 1024 ** 2)],
+    'many capitals' => [fn () => str_repeat('The route is closed. ', 500_000)],
+]);
+
+it('keeps to the rules where a very long text is cut', function (string $value): void {
+    // The rules make this so much shorter that the end of what they were given is recorded.
+    $start = str_repeat('https://example.com/'.str_repeat('x', 9000).' ', 7);
+
+    foreach (range(65_536 - strlen($start) - strlen($value), 65_536 - strlen($start)) as $padding) {
+        $text = $start.str_repeat(' ', $padding).$value.str_repeat(' ', 1024 ** 2);
+
+        expect(trim(str_replace('https://example.com/[redacted]', '', Text::clean($text, 8192))))->not->toContain('marker');
+    }
+})->with([
+    'a requested path' => ['The route marker/marker could not be found'],
+    'a url' => ['https://marker:marker@example.com/marker'],
+    'a value' => ["Duplicate entry 'marker'"],
+    'a code' => ['SQLSTATE[23505] marker'],
+]);
