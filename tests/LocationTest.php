@@ -88,3 +88,11 @@ it('keeps a directory that is named like the path of the application', function 
 
     expect(Location::of($exception)->file)->toBe('src/app/Orders.php');
 });
+
+it('has a fixed name for code without a file', function (): void {
+    $exception = new RuntimeException;
+    (new ReflectionProperty(Exception::class, 'file'))->setValue($exception, "laravel-serializable-closure://function () {\n    'marker';\n}");
+    (new ReflectionProperty(Exception::class, 'trace'))->setValue($exception, [['file' => base_path('vendor/Library.php'), 'line' => 7]]);
+
+    expect(Location::of($exception)->file)->toBe('closure');
+});

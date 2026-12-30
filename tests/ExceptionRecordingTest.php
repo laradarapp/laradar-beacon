@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
+use Laravel\SerializableClosure\SerializableClosure;
 
 beforeEach(function (): void {
     useDatabase();
@@ -154,6 +155,27 @@ it('never writes an absolute path', function (): void {
         recordsOf($this->directory, 'exception'),
     ))->toBe([['DomainException@anonymous', 'app/Orders.php'], ['LogicException', 'outside.php']])
         ->and(spoolBytes($this->directory))->not->toContain($this->directory)->not->toContain(dirname(__DIR__));
+});
+
+it('never writes the source code of a cached route', function (): void {
+    $cached = fn (Closure $action): Closure => unserialize(serialize(SerializableClosure::unsigned($action)))->getClosure();
+    $base = $this->useApplicationFiles(['app/Orders.php' => "\nreturn fn () => throw new DomainException('Out of stock');"]);
+    Route::get('/thrown', $cached(function (): void {
+        $unused = 'marker';
+
+        throw new DomainException;
+    }));
+    Route::get('/query', $cached(fn () => DB::select("select 'x' from missing") ?: 'marker'));
+    Route::get('/called', $cached(fn () => (require "{$base}/app/Orders.php")() ?: 'marker'));
+
+    foreach (['/thrown', '/query', '/called'] as $uri) {
+        $this->get($uri)->assertStatus(500);
+    }
+
+    // The next frame outside vendor/ is this test, where an application has its entry script.
+    expect(array_column(recordsOf($this->directory, 'exception'), 'file'))
+        ->toBe(['ExceptionRecordingTest.php', 'ExceptionRecordingTest.php', 'app/Orders.php'])
+        ->and(spoolBytes($this->directory))->not->toContain('marker');
 });
 
 it('never writes a bound value or the url of a failed call', function (): void {

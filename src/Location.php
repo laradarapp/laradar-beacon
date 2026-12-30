@@ -8,6 +8,7 @@ use Throwable;
 
 use function dirname;
 use function in_array;
+use function str_contains;
 use function str_starts_with;
 use function strlen;
 use function substr;
@@ -46,6 +47,10 @@ final readonly class Location
 
     private static function isApplicationCode(string $file): bool
     {
+        if (self::isStream($file)) {
+            return false;
+        }
+
         // The package itself is outside vendor/ when Composer links it to a local copy.
         foreach ([...self::paths(base_path('vendor')), __DIR__] as $directory) {
             if (str_starts_with($file, "{$directory}/")) {
@@ -62,6 +67,10 @@ final readonly class Location
      */
     private static function relative(string $file): string
     {
+        if (self::isStream($file)) {
+            return 'closure';
+        }
+
         foreach (self::paths(base_path()) as $directory) {
             if (str_starts_with($file, "{$directory}/")) {
                 return substr($file, strlen($directory) + 1);
@@ -69,6 +78,14 @@ final readonly class Location
         }
 
         return basename($file);
+    }
+
+    /**
+     * Once routes are cached, the name of a closure's file is its whole source code.
+     */
+    private static function isStream(string $file): bool
+    {
+        return str_contains($file, '://');
     }
 
     /**
