@@ -57,6 +57,9 @@ final class Redactor
     /** What the current context takes at least when it is encoded. */
     private int $bytes = 0;
 
+    /** Whether the current context may hold an exception. */
+    private bool $mayHoldException = false;
+
     /**
      * @param  list<string>  $moreNames
      */
@@ -83,8 +86,16 @@ final class Redactor
     {
         // The braces, without the comma that the last value does not have.
         $this->bytes = 1;
+        $this->mayHoldException = false;
 
-        return $this->values($context, 1);
+        $redacted = $this->values($context, 1);
+
+        // Then its end was not read.
+        if ($this->bytes > self::MAX_BYTES) {
+            $this->mayHoldException = true;
+        }
+
+        return $redacted;
     }
 
     /**
@@ -94,6 +105,14 @@ final class Redactor
     public function bytes(): int
     {
         return $this->bytes;
+    }
+
+    /**
+     * Whether an exception may be anywhere in the last context, also under a name that is secret.
+     */
+    public function mayHoldException(): bool
+    {
+        return $this->mayHoldException;
     }
 
     /**
@@ -134,27 +153,40 @@ final class Redactor
             $isSecret = false;
 
             // A name comes with quotes and a colon, text with quotes, and each value with a comma.
-            $this->bytes += is_int($key) ? 1 : strlen($key) + 4;
+            if (is_int($key)) {
+                $bytes = $this->bytes + 1;
+            } else {
+                $bytes = $this->bytes + strlen($key) + 4;
 
-            if ($this->bytes <= self::MAX_BYTES && ! is_int($key)) {
-                $isSecret = $this->remembered[$key] ?? null;
+                if ($bytes <= self::MAX_BYTES) {
+                    $isSecret = $this->remembered[$key] ?? null;
 
-                if ($isSecret === null) {
-                    [$name, $isSecret] = $this->judge($key);
+                    if ($isSecret === null) {
+                        [$name, $isSecret] = $this->judge($key);
+                    }
                 }
             }
 
             if ($isSecret) {
-                $this->bytes += strlen('"[redacted]"');
+                $bytes += strlen('"[redacted]"');
             } else {
-                $this->bytes += is_string($value) ? strlen($value) + 2 : 1;
+                $bytes += is_string($value) ? strlen($value) + 2 : 1;
             }
 
-            if ($this->bytes > self::MAX_BYTES) {
+            $this->bytes = $bytes;
+
+            if ($bytes > self::MAX_BYTES) {
                 break;
             }
 
-            $redacted[$name] = $isSecret ? '[redacted]' : $this->value($value, $depth);
+            if ($isSecret) {
+                $redacted[$name] = '[redacted]';
+                $this->mayHoldException = $this->mayHoldException || ! is_scalar($value);
+            } elseif (is_int($value)) {
+                $redacted[$name] = $value;
+            } else {
+                $redacted[$name] = $this->value($value, $depth);
+            }
         }
 
         return $redacted;
@@ -210,6 +242,7 @@ final class Redactor
      */
     private function exception(Throwable $exception): array
     {
+        $this->mayHoldException = true;
         $location = Location::of($exception);
         $message = Text::message($exception, ExceptionRecorder::MAX_MESSAGE_BYTES);
         $this->bytes += strlen($message);

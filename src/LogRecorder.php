@@ -68,25 +68,25 @@ final readonly class LogRecorder
         try {
             $message = (string) $event->message;
 
-            if (in_array(strtolower((string) $event->level), $this->skippedLevels, true)
+            if ($this->skippedLevels !== [] && in_array(strtolower((string) $event->level), $this->skippedLevels, true)
                 || ! $this->recorder->isRecording()
                 || str_starts_with($message, FaultLog::PREFIX)) {
                 return;
             }
 
-            $error = $this->errorToRebuild($event->context);
-
             $timestamp = Recorder::now();
+            $context = (object) $this->redactor->redact($event->context);
+            $bytes = $this->redactor->bytes();
+            $error = $this->redactor->mayHoldException() ? $this->errorToRebuild($event->context) : null;
             $fields = [
                 'level' => Text::identifier((string) $event->level, self::MAX_LEVEL_BYTES),
                 'message' => $error instanceof Throwable
                     ? Text::message($error, self::MAX_MESSAGE_BYTES)
                     : Text::clean($message, self::MAX_MESSAGE_BYTES),
-                'context' => (object) $this->redactor->redact($event->context),
+                'context' => $context,
                 'execution_type' => $this->recorder->type(),
                 'execution_name' => $this->recorder->name(),
             ];
-            $bytes = $this->redactor->bytes();
             $encoded = $bytes > Redactor::MAX_BYTES ? '' : Recorder::encode($fields);
 
             // The context is measured by itself only when the whole is too large for it.
