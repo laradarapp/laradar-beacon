@@ -46,6 +46,14 @@ final class Recorder
     }
 
     /**
+     * The current time, in microseconds since the Unix epoch.
+     */
+    public static function now(): int
+    {
+        return (int) (microtime(true) * 1_000_000);
+    }
+
+    /**
      * Whether an HTTP request is being handled. Nothing else is recorded.
      */
     public function isRecording(): bool

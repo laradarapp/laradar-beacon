@@ -62,6 +62,40 @@ function records(string $directory): array
 }
 
 /**
+ * Every record of one type in the spool.
+ *
+ * @return list<array<string, mixed>>
+ */
+function recordsOf(string $directory, string $type): array
+{
+    return array_values(array_filter(records($directory), fn (array $record): bool => $record['type'] === $type));
+}
+
+/**
+ * The names of a type's fields and the PHP type of each, from the sample chunk of the format specification.
+ *
+ * @return array<string, string>
+ */
+function specifiedTypes(string $type): array
+{
+    foreach (explode("\n", formatFixture('chunk-all-types.ndjson')) as $line) {
+        $record = (array) json_decode($line);
+
+        if ($record['type'] === $type) {
+            return array_map(gettype(...), $record);
+        }
+    }
+}
+
+/**
+ * Use an empty SQLite database in memory as the application's only database.
+ */
+function useDatabase(): void
+{
+    config(['database.default' => 'memory', 'database.connections.memory' => ['driver' => 'sqlite', 'database' => ':memory:']]);
+}
+
+/**
  * Everything in the spool, file names included, as raw bytes.
  */
 function spoolBytes(string $directory): string

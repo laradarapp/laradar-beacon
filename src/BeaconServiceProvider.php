@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Laradar\Beacon;
 
 use Illuminate\Contracts\Http\Kernel as KernelContract;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Http\Events\RequestHandled;
 use Illuminate\Foundation\Http\Kernel;
 use Illuminate\Support\ServiceProvider;
@@ -42,7 +43,13 @@ final class BeaconServiceProvider extends ServiceProvider
         $ignored = $this->list('ignore');
         $recorder = new Recorder($kernel, $this->spoolWriter(), $faults, ! in_array('request', $ignored, true));
 
-        $this->app->make('events')->listen(RequestHandled::class, $recorder->responseReady(...));
+        $events = $this->app->make('events');
+
+        $events->listen(RequestHandled::class, $recorder->responseReady(...));
+
+        if (! in_array('query', $ignored, true)) {
+            $events->listen(QueryExecuted::class, (new QueryRecorder($recorder, $faults))->queryExecuted(...));
+        }
 
         // Handlers run when a request took longer than the threshold, and every request must count,
         // even one during which the system clock was set back.
