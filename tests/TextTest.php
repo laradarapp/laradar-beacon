@@ -91,6 +91,18 @@ it('leaves other paths alone', function (): void {
     expect(Text::clean('a/b /usr/x', 1000))->toBe('a/b /usr/x');
 });
 
+it('drops values from the text of a driver', function (string $text, string $clean): void {
+    expect(Text::clean($text))->toBe($clean)
+        ->and(Text::identifier($text))->toBe($clean);
+})->with([
+    'postgresql' => [
+        "ERROR:  duplicate key value violates unique constraint \"users_email_unique\"\nDETAIL:  Key (email)=(marker) already exists.",
+        "ERROR:  duplicate key value violates unique constraint \"users_email_unique\"\nDETAIL:",
+    ],
+    'mysql' => ["Import: Duplicate entry 'marker' for key 'users.email'", 'Import: Duplicate entry'],
+    'not a value' => ['Duplicate entry found', 'Duplicate entry found'],
+]);
+
 it('drops the path that was asked for', function (string $text, string $clean): void {
     expect(Text::clean($text))->toBe($clean)
         ->and(Text::identifier($text))->toBe($clean);

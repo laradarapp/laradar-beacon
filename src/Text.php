@@ -22,7 +22,7 @@ final class Text
     private const string REDACTED = '[redacted]';
 
     /** What a text without a slash has when a rule applies to it. Each has a capital letter, which identifier() relies on. */
-    private const array SIGNS = ['SQLSTATE[', '(Connection: ', 'The '];
+    private const array SIGNS = ['SQLSTATE[', '(Connection: ', 'DETAIL:', "Duplicate entry '", 'The '];
 
     /** The base path that the pattern is for. It is the same for every request of a process. */
     private static ?string $basePath = null;
@@ -90,7 +90,13 @@ final class Text
      */
     private static function needsRules(string $text): bool
     {
-        return array_any(self::SIGNS, fn (string $sign): bool => str_contains($text, $sign));
+        foreach (self::SIGNS as $sign) {
+            if (str_contains($text, $sign)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -116,11 +122,12 @@ final class Text
 
     /**
      * Drop what follows an error code of the database, and what Laravel adds to it. Both can quote values,
-     * and a value may hold anything, so there is no telling where it ends.
+     * and a value may hold anything, so there is no telling where it ends. PostgreSQL and MySQL also quote values
+     * without such a code, when the application takes the text from the driver.
      */
     private static function withoutDatabaseValues(string $text): string
     {
-        $text = (string) preg_replace('/(SQLSTATE\[(?:\w{1,10}\])?).*/s', '$1', $text, 1);
+        $text = (string) preg_replace('/(SQLSTATE\[(?:\w{1,10}\])?|DETAIL:|Duplicate entry(?= \')).*/s', '$1', $text, 1);
         $end = strpos($text, ' (Connection: ');
 
         return $end === false ? $text : substr($text, 0, $end);

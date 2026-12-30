@@ -182,6 +182,23 @@ it('never writes a bound value of a query error', function (): void {
         ->and(spoolBytes($this->directory))->not->toContain('marker');
 });
 
+it('never writes a value from the text of a driver', function (): void {
+    Route::get('/orders', function (): string {
+        foreach (["ERROR: duplicate key value\nDETAIL: Key (email)=(marker) already exists.", "Duplicate entry 'marker' for key 'email'"] as $text) {
+            Log::error($text, ['error' => $text, 'json' => json_encode([$text])]);
+            report(new DomainException($text));
+        }
+
+        return 'orders';
+    });
+
+    $this->get('/orders')->assertOk();
+
+    expect(recordsOf($this->directory, 'log'))->toHaveCount(4)
+        ->and(recordsOf($this->directory, 'exception'))->toHaveCount(2)
+        ->and(spoolBytes($this->directory))->not->toContain('marker');
+});
+
 it('finds a query error beside many rows, and never writes its values', function (Closure $context, string $message): void {
     Route::get('/orders', function () use ($context): string {
         try {
