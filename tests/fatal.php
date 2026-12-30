@@ -28,6 +28,12 @@ require __DIR__.'/functions.php';
 
 [, $base, $uri] = $argv;
 
+if (getenv('WITHOUT_RESERVE')) {
+    // As if Laravel had renamed the property, which it does not document.
+    $source = file_get_contents(__DIR__.'/../vendor/laravel/framework/src/Illuminate/Foundation/Bootstrap/HandleExceptions.php');
+    eval('?>'.str_replace('$reservedMemory', '$renamed', $source));
+}
+
 Application::configure($base)
     ->withProviders([BeaconServiceProvider::class])
     ->withRouting(using: function () use ($base): void {

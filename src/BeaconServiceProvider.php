@@ -91,12 +91,17 @@ final class BeaconServiceProvider extends ServiceProvider
     }
 
     /**
-     * Set aside more of the memory that Laravel lets go of before it reports a fatal error.
+     * Set aside more of the memory that Laravel lets go of before it reports a fatal error. Laravel does not document
+     * the property, so without it everything is recorded all the same.
      */
     private function reserveMemory(): void
     {
-        if (is_string(HandleExceptions::$reservedMemory) && strlen(HandleExceptions::$reservedMemory) < self::RESERVED_BYTES) {
-            HandleExceptions::$reservedMemory = str_repeat('x', self::RESERVED_BYTES);
+        try {
+            if (is_string(HandleExceptions::$reservedMemory) && strlen(HandleExceptions::$reservedMemory) < self::RESERVED_BYTES) {
+                HandleExceptions::$reservedMemory = str_repeat('x', self::RESERVED_BYTES);
+            }
+        } catch (Throwable) {
+            // Laravel's own reserve is then all there is.
         }
     }
 

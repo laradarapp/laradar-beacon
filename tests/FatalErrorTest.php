@@ -31,6 +31,14 @@ it('records a request that ran out of memory whatever took it', function (int $b
     expect(array_column(records($this->directory), 'type'))->toBe(['query', 'exception', 'log', 'request']);
 })->with([44, 91, 274, 575, 1207, 2537]);
 
+it('records without a larger reserve when Laravel has none to replace', function (): void {
+    $output = endFatally($this->directory, '/hello', environment: ['WITHOUT_RESERVE' => 'true']);
+    rename("{$this->directory}/application/storage/laradar", "{$this->directory}/spool");
+
+    expect($output)->toBe('hello')
+        ->and(array_column(records($this->directory), 'type'))->toBe(['request']);
+});
+
 it('writes all that waits after a fatal error, in small parts', function (): void {
     endFatally($this->directory, '/many-queries/7');
     rename("{$this->directory}/application/storage/laradar", "{$this->directory}/spool");
