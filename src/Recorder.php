@@ -216,6 +216,11 @@ final class Recorder
      */
     public function isRecording(): bool
     {
+        // Every hook asks this first, so the usual answer takes one comparison.
+        if ($this->state === self::RECORDING) {
+            return true;
+        }
+
         return $this->isEnding()
             ? $this->executionId !== ''
             : $this->isRunning() && $this->state === self::RECORDING;
