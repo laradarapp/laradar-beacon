@@ -38,6 +38,23 @@ it('runs no code of the application to read the user', function (string $attribu
     'worked out' => ['nickname', ''],
 ]);
 
+it('records a request once when reading the user ends it', function (): void {
+    $output = endFatally($this->directory, '/hello', environment: [
+        'SIGNED_IN' => 'resolved',
+        'LARADAR_USER_NAME_ATTRIBUTE' => 'endless',
+    ]);
+    rename("{$this->directory}/application/storage/laradar", "{$this->directory}/spool");
+
+    $records = records($this->directory);
+
+    expect($output)->toStartWith('hello')
+        ->and(array_column($records, 'type'))->toBe(['request', 'exception', 'log', 'user'])
+        ->and($records[0])->toMatchArray(['status' => 200, 'user' => '1207'])
+        ->and($records[1]['message'])->toContain('Allowed memory size')
+        ->and($records[3])->toMatchArray(['id' => '1207', 'name' => '', 'username' => 'zoe@example.com'])
+        ->and(array_unique(array_column($records, 'execution_id')))->toHaveCount(1);
+});
+
 it('records the user only when the application had looked it up', function (string $signedIn, array $types, ?string $user): void {
     endFatally($this->directory, '/declared-twice/7', environment: ['SIGNED_IN' => $signedIn, 'SESSION_DRIVER' => 'array']);
     rename("{$this->directory}/application/storage/laradar", "{$this->directory}/spool");

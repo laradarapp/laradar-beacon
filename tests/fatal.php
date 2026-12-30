@@ -33,6 +33,12 @@ Application::configure($base)
         if (getenv('SIGNED_IN') === 'resolved') {
             Auth::setUser((new class extends User
             {
+                public function getEndlessAttribute(): never
+                {
+                    ini_set('memory_limit', (string) (memory_get_usage(true) + 8 * 1024 ** 2));
+                    str_repeat('x', 1024 ** 3);
+                }
+
                 public function getNicknameAttribute(): string
                 {
                     return DB::scalar("select 'Zoë'");
@@ -47,6 +53,8 @@ Application::configure($base)
             DB::select('select 1');
             require "{$base}/declared-twice.php";
         });
+
+        Route::get('/hello', fn () => 'hello');
 
         Route::get('/large-context', function (): string {
             $rows = [];

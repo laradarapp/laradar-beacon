@@ -55,6 +55,9 @@ final class Recorder
 
     private bool $endedFatally = false;
 
+    /** Whether the record of the request itself is among those added. */
+    private bool $hasRequest = false;
+
     /** Whether the package itself is reading something of the application. */
     private bool $isReading = false;
 
@@ -195,6 +198,9 @@ final class Recorder
     public function fatalErrorReported(): void
     {
         $this->endedFatally = true;
+
+        // The error may have come while the package was reading, and must be recorded all the same.
+        $this->isReading = false;
     }
 
     /**
@@ -233,6 +239,7 @@ final class Recorder
         $this->count = 0;
         $this->respondedAt = null;
         $this->endedFatally = false;
+        $this->hasRequest = false;
         $this->isReading = false;
         $this->redactor->forget();
     }
@@ -248,7 +255,8 @@ final class Recorder
 
     private function addRequest(Carbon $startedAt, Carbon $endedAt, Request $request, int $status): void
     {
-        if (! $this->recordsRequests) {
+        // A fatal error after the response leads here twice. The first time knew the real status.
+        if (! $this->recordsRequests || $this->hasRequest) {
             return;
         }
 
@@ -260,6 +268,7 @@ final class Recorder
             status: $status,
             user: $this->quietly($this->user->id(...)),
         ));
+        $this->hasRequest = true;
     }
 
     private function addUser(Carbon $endedAt, bool $afterFatalError = false): void
