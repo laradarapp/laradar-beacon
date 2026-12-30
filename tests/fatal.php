@@ -31,7 +31,13 @@ Application::configure($base)
     ->withProviders([BeaconServiceProvider::class])
     ->withRouting(using: function () use ($base): void {
         if (getenv('SIGNED_IN') === 'resolved') {
-            Auth::setUser((new User)->forceFill(['id' => 1207, 'name' => 'Zoë', 'email' => 'zoe@example.com']));
+            Auth::setUser((new class extends User
+            {
+                public function getNicknameAttribute(): string
+                {
+                    return DB::scalar("select 'Zoë'");
+                }
+            })->forceFill(['id' => 1207, 'name' => 'Zoë', 'email' => 'zoe@example.com']));
         } elseif (getenv('SIGNED_IN') === 'session') {
             // As after the login of an earlier request: only the id is known, and the user takes a query.
             Session::put(Auth::guard()->getName(), 1207);

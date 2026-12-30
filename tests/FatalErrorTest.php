@@ -24,6 +24,20 @@ it('records a request that ends in a fatal error', function (string $uri, string
     'out of memory little by little' => ['/out-of-memory/little-by-little', '/out-of-memory/{item}', 'Allowed memory size'],
 ]);
 
+it('runs no code of the application to read the user', function (string $attribute, string $name): void {
+    endFatally($this->directory, '/declared-twice/7', environment: [
+        'SIGNED_IN' => 'resolved',
+        'LARADAR_USER_NAME_ATTRIBUTE' => $attribute,
+    ]);
+    rename("{$this->directory}/application/storage/laradar", "{$this->directory}/spool");
+
+    expect(recordsOf($this->directory, 'user')[0])->toMatchArray(['id' => '1207', 'name' => $name, 'username' => 'zoe@example.com'])
+        ->and(recordsOf($this->directory, 'query'))->toHaveCount(1);
+})->with([
+    'stored' => ['name', 'Zoë'],
+    'worked out' => ['nickname', ''],
+]);
+
 it('records the user only when the application had looked it up', function (string $signedIn, array $types, ?string $user): void {
     endFatally($this->directory, '/declared-twice/7', environment: ['SIGNED_IN' => $signedIn, 'SESSION_DRIVER' => 'array']);
     rename("{$this->directory}/application/storage/laradar", "{$this->directory}/spool");

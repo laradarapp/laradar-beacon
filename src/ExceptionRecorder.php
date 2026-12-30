@@ -41,7 +41,7 @@ final readonly class ExceptionRecorder
             }
 
             $location = Location::of($exception);
-            $user = $this->user->id();
+            $user = $this->recorder->quietly($this->user->id(...));
 
             $this->recorder->add('exception', Recorder::now(), [
                 // Unlike the class name, this has no path in it for an anonymous class.

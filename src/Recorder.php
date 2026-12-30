@@ -55,6 +55,9 @@ final class Recorder
 
     private bool $endedFatally = false;
 
+    /** Whether the package itself is reading something of the application. */
+    private bool $isReading = false;
+
     public function __construct(
         private readonly Kernel $kernel,
         private readonly SpoolWriter $spool,
@@ -100,7 +103,26 @@ final class Recorder
      */
     public function isRecording(): bool
     {
-        return $this->kernel->requestStartedAt() instanceof Carbon;
+        return ! $this->isReading && $this->kernel->requestStartedAt() instanceof Carbon;
+    }
+
+    /**
+     * Read something of the application without recording what that does, such as the query of an accessor.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $read
+     * @return T
+     */
+    public function quietly(Closure $read): mixed
+    {
+        $this->isReading = true;
+
+        try {
+            return $read();
+        } finally {
+            $this->isReading = false;
+        }
     }
 
     /**
@@ -125,7 +147,7 @@ final class Recorder
     public function add(string $type, int $timestamp, array|string $fields): void
     {
         // As in isRecording(), without the call: this runs for every record.
-        if (! $this->kernel->requestStartedAt() instanceof Carbon) {
+        if ($this->isReading || ! $this->kernel->requestStartedAt() instanceof Carbon) {
             return;
         }
 
@@ -189,10 +211,13 @@ final class Recorder
                 return;
             }
 
+            // The error may have come while reading.
+            $this->isReading = false;
+
             // PHP may be out of memory, so what is ready goes first and as it is.
             $this->attempt($this->write(...));
             $this->addRequest($startedAt, $endedAt = Carbon::now(), $this->currentRequest(), 500);
-            $this->attempt(fn () => $this->addUser($endedAt));
+            $this->attempt(fn () => $this->addUser($endedAt, afterFatalError: true));
             $this->write();
         } catch (Throwable $fault) {
             $this->faults->report($fault);
@@ -211,6 +236,7 @@ final class Recorder
         $this->count = 0;
         $this->respondedAt = null;
         $this->endedFatally = false;
+        $this->isReading = false;
         $this->redactor->forget();
     }
 
@@ -235,13 +261,13 @@ final class Recorder
             // The system clock can be set back while a request runs.
             duration: max(0, $this->microseconds($endedAt) - $timestamp),
             status: $status,
-            user: $this->user->id(),
+            user: $this->quietly($this->user->id(...)),
         ));
     }
 
-    private function addUser(Carbon $endedAt): void
+    private function addUser(Carbon $endedAt, bool $afterFatalError = false): void
     {
-        $fields = $this->recordsUsers ? $this->user->fields() : null;
+        $fields = $this->recordsUsers ? $this->quietly(fn (): ?array => $this->user->fields($afterFatalError)) : null;
 
         if ($fields !== null) {
             $this->add('user', $this->microseconds($endedAt), $fields);

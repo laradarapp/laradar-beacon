@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Laradar\Beacon;
 
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 use Throwable;
 
@@ -46,9 +47,10 @@ final readonly class UserRecorder
     /**
      * The fields of the `user` record, or null for a guest.
      *
+     * @param  bool  $afterFatalError  Then nothing of the application may run, and what only its code knows is empty
      * @return array{id: string, name: string, username: string}|null
      */
-    public function fields(): ?array
+    public function fields(bool $afterFatalError = false): ?array
     {
         $user = $this->user();
         $id = $this->id();
@@ -57,10 +59,14 @@ final readonly class UserRecorder
             return null;
         }
 
+        $read = $afterFatalError ? $this->stored(...) : $this->attribute(...);
+
         return [
             'id' => $id,
-            'name' => $this->attribute($user, $this->nameAttribute),
-            'username' => $this->attribute($user, $this->usernameAttribute ?: (isset($user->email) ? 'email' : 'username')),
+            'name' => $this->text($read($user, $this->nameAttribute)),
+            'username' => $this->text($this->usernameAttribute === ''
+                ? $read($user, 'email') ?? $read($user, 'username')
+                : $read($user, $this->usernameAttribute)),
         ];
     }
 
@@ -70,11 +76,28 @@ final readonly class UserRecorder
     }
 
     /**
-     * An attribute that the user does not have is empty. Reading it could raise an error.
+     * An attribute that the user does not have is null. Reading it could raise an error.
      */
-    private function attribute(Authenticatable $user, string $name): string
+    private function attribute(Authenticatable $user, string $name): mixed
     {
-        return isset($user->{$name}) ? $this->text($user->{$name}) : '';
+        // Not with isset(), which already runs an accessor. That may be slow, or make a query.
+        $exists = $user instanceof Model ? $user->hasAttribute($name) : isset($user->{$name});
+
+        return $exists ? $user->{$name} : null;
+    }
+
+    /**
+     * The value of an attribute that no code of the application has to work out.
+     */
+    private function stored(Authenticatable $user, string $name): mixed
+    {
+        if (! $user instanceof Model) {
+            return get_object_vars($user)[$name] ?? null;
+        }
+
+        return $user->hasGetMutator($name) || $user->hasAttributeMutator($name) || $user->hasCast($name)
+            ? null
+            : $user->getAttributes()[$name] ?? null;
     }
 
     private function text(mixed $value): string

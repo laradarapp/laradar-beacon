@@ -10,7 +10,9 @@ use Illuminate\Foundation\Auth\User;
 use Illuminate\Http\Request;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 
@@ -116,6 +118,51 @@ it('knows the user of the guard that the route uses', function (): void {
 
     expect(recordsOf($this->directory, 'request')[0]['user'])->toBe('1207')
         ->and(recordsOf($this->directory, 'user'))->toHaveCount(1);
+});
+
+it('reads each attribute once, and records nothing that this does', function (): void {
+    $reads = [];
+    $user = new class extends User
+    {
+        public static Closure $read;
+
+        public function getAuthIdentifier(): string
+        {
+            return DB::scalar("select '1207'");
+        }
+
+        public function getNameAttribute(): string
+        {
+            return (self::$read)('Zoë');
+        }
+
+        public function getEmailAttribute(): string
+        {
+            return (self::$read)('zoe@example.com');
+        }
+    };
+    $user::$read = function (string $value) use (&$reads): string {
+        $reads[] = $value;
+        Log::info('Reading.');
+        Cache::store('array')->get('reading');
+        report(new DomainException('Reading.'));
+
+        return DB::scalar('select ?', [$value]);
+    };
+    Route::get('/hello', function () use ($user): string {
+        Auth::setUser($user);
+        report(new DomainException('Out of stock'));
+
+        return 'hello';
+    });
+
+    $this->get('/hello')->assertOk();
+
+    // Laravel itself asks for the id when it logs the exception. That query is the application's.
+    expect(array_column(records($this->directory), 'type'))->toBe(['exception', 'query', 'log', 'request', 'user'])
+        ->and(recordsOf($this->directory, 'exception')[0])->toMatchArray(['message' => 'Out of stock', 'user' => '1207'])
+        ->and(recordsOf($this->directory, 'user')[0])->toMatchArray(['id' => '1207', 'name' => 'Zoë', 'username' => 'zoe@example.com'])
+        ->and($reads)->toBe(['Zoë', 'zoe@example.com']);
 });
 
 it('never makes a query of its own', function (bool $looksUpUser): void {
