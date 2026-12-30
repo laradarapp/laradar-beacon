@@ -6,6 +6,7 @@ namespace Laradar\Beacon;
 
 use Closure;
 use Illuminate\Contracts\Debug\ExceptionHandler as ExceptionHandlerContract;
+use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Contracts\Http\Kernel as KernelContract;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Exceptions\Handler as ExceptionHandler;
@@ -36,7 +37,11 @@ final class BeaconServiceProvider extends ServiceProvider
             return;
         }
 
-        $this->whenResolved(KernelContract::class, $this->recordRequests(...));
+        try {
+            $this->record();
+        } catch (Throwable) {
+            // Never the host application's problem.
+        }
     }
 
     /**
@@ -55,32 +60,24 @@ final class BeaconServiceProvider extends ServiceProvider
         });
     }
 
-    private function recordRequests(KernelContract $kernel): void
+    /**
+     * Every kind of process gets these hooks. They do nothing until an execution starts.
+     */
+    private function record(): void
     {
-        if (! $kernel instanceof Kernel) {
-            return;
-        }
-
         $faults = new FaultLog(config('laradar-beacon.spool'));
         $ignored = $this->list('ignore');
-        $user = $this->userRecorder($faults);
         $redactor = new Redactor($this->list('redact'));
-        $recorder = new Recorder(
-            $kernel,
-            $this->spoolWriter(),
-            $faults,
-            $user,
-            $redactor,
-            recordsRequests: ! in_array('request', $ignored, true),
-            recordsUsers: ! in_array('user', $ignored, true),
-        );
+        $recorder = new Recorder($this->spoolWriter(), $faults, $redactor);
+        $user = $this->userRecorder($recorder, $faults, isIgnored: in_array('user', $ignored, true));
 
         $events = $this->app->make('events');
 
-        $events->listen(RequestHandled::class, $recorder->responseReady(...));
-
-        // An earlier request in the same process may have ended without being terminated.
-        $events->listen(self::OCTANE_REQUEST_RECEIVED, fn () => $recorder->forget());
+        $this->whenResolved(KernelContract::class, function (KernelContract $kernel) use ($events, $recorder, $user, $ignored): void {
+            if ($kernel instanceof Kernel) {
+                $this->recordRequests($events, $kernel, new RequestRecorder($kernel, $recorder, $user, isIgnored: in_array('request', $ignored, true)), $recorder);
+            }
+        });
 
         if (! in_array('query', $ignored, true)) {
             $events->listen(QueryExecuted::class, (new QueryRecorder($recorder, $faults))->queryExecuted(...));
@@ -117,11 +114,21 @@ final class BeaconServiceProvider extends ServiceProvider
             }
         });
 
+        register_shutdown_function($recorder->processEnded(...));
+    }
+
+    private function recordRequests(Dispatcher $events, Kernel $kernel, RequestRecorder $requests, Recorder $recorder): void
+    {
+        $recorder->startRequestsWith($requests->start(...));
+
+        $events->listen(RequestHandled::class, $requests->responseReady(...));
+
+        // An earlier request in the same process may have ended without being terminated.
+        $events->listen(self::OCTANE_REQUEST_RECEIVED, fn () => $requests->forget());
+
         // Handlers run when a request took longer than the threshold, and every request must count,
         // even one during which the system clock was set back.
-        $kernel->whenRequestLifecycleIsLongerThan(-INF, $recorder->requestTerminated(...));
-
-        register_shutdown_function($recorder->processEnded(...));
+        $kernel->whenRequestLifecycleIsLongerThan(-INF, $requests->terminated(...));
     }
 
     private function spoolWriter(): SpoolWriter
@@ -136,15 +143,17 @@ final class BeaconServiceProvider extends ServiceProvider
         ));
     }
 
-    private function userRecorder(FaultLog $faults): UserRecorder
+    private function userRecorder(Recorder $recorder, FaultLog $faults, bool $isIgnored): UserRecorder
     {
         $name = config('laradar-beacon.user_name_attribute');
         $username = config('laradar-beacon.user_username_attribute');
 
         return new UserRecorder(
+            $recorder,
             $faults,
             is_string($name) && $name !== '' ? $name : 'name',
             is_string($username) ? $username : '',
+            $isIgnored,
         );
     }
 

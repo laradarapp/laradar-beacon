@@ -15,7 +15,7 @@ use function is_string;
 
 /**
  * Knows the signed-in user, but only one that the application has already looked up: asking for any other
- * could make a query.
+ * could make a query. Whatever its attributes do is not recorded as the application's.
  */
 final readonly class UserRecorder
 {
@@ -25,10 +25,26 @@ final readonly class UserRecorder
      * @param  string  $usernameAttribute  Empty for the email or else the username
      */
     public function __construct(
+        private Recorder $recorder,
         private FaultLog $faults,
         private string $nameAttribute,
         private string $usernameAttribute,
+        private bool $isIgnored = false,
     ) {}
+
+    /**
+     * Record the signed-in user of the current execution, if there is one.
+     *
+     * @param  bool  $afterFatalError  Then nothing of the application may run, and what only its code knows is empty
+     */
+    public function add(int $endedAt, bool $afterFatalError = false): void
+    {
+        $fields = $this->isIgnored ? null : $this->recorder->quietly(fn (): ?array => $this->fields($afterFatalError));
+
+        if ($fields !== null) {
+            $this->recorder->add('user', $endedAt, $fields);
+        }
+    }
 
     /**
      * The id of the signed-in user, or empty for a guest. It is part of other records, which a fault must not lose.
@@ -36,7 +52,7 @@ final readonly class UserRecorder
     public function id(): string
     {
         try {
-            return $this->text($this->user()?->getAuthIdentifier());
+            return $this->recorder->quietly(fn (): string => $this->text($this->user()?->getAuthIdentifier()));
         } catch (Throwable $fault) {
             $this->faults->report($fault);
 
@@ -47,10 +63,9 @@ final readonly class UserRecorder
     /**
      * The fields of the `user` record, or null for a guest.
      *
-     * @param  bool  $afterFatalError  Then nothing of the application may run, and what only its code knows is empty
      * @return array{id: string, name: string, username: string}|null
      */
-    public function fields(bool $afterFatalError = false): ?array
+    private function fields(bool $afterFatalError): ?array
     {
         $user = $this->user();
         $id = $this->id();

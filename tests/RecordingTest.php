@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\Route;
 use Laradar\Beacon\FaultLog;
 use Laradar\Beacon\Recorder;
 use Laradar\Beacon\Redactor;
+use Laradar\Beacon\RequestRecorder;
 use Laradar\Beacon\Tests\Fakes;
 use Laradar\Beacon\Tests\ShortWriteStream;
 use Laradar\Beacon\UserRecorder;
@@ -113,6 +114,32 @@ it('records nothing outside a request', function (): void {
     $this->get('/hello')->assertOk();
 
     expect(array_column(records("{$this->directory}/separate"), 'type'))->toBe(['request', 'request']);
+});
+
+it('takes no record after those of the request were written', function (): void {
+    $recorder = separateRecorder($this->app, $this->directory);
+    $this->app->make(Kernel::class)->whenRequestLifecycleIsLongerThan(-INF, function () use ($recorder): void {
+        $recorder->add('cache_event', 1, ['event' => 'hit', 'key' => 'late']);
+    });
+    Route::get('/hello', fn () => 'hello');
+
+    $this->get('/hello')->assertOk();
+    $this->get('/hello')->assertOk();
+
+    $records = records("{$this->directory}/separate");
+
+    expect(array_column($records, 'type'))->toBe(['request', 'request'])
+        ->and(array_unique(array_column($records, 'execution_id')))->toHaveCount(2);
+});
+
+it('writes nothing in a process that handles nothing', function (): void {
+    useDatabase();
+
+    DB::select('select 1');
+    Log::info('A line.');
+    report(new LogicException('Out of stock'));
+
+    expect("{$this->directory}/spool")->not->toBeDirectory();
 });
 
 it('drops a record that cannot be encoded and writes the others', function (): void {
@@ -391,7 +418,7 @@ it('measures the spool only after the response', function (bool $measuredBefore)
 })->with(['first request' => false, 'later request' => true]);
 
 it('records nothing at a limit, and answers normally', function (string $setting): void {
-    config(["laradar-beacon.{$setting}" => 0]);
+    $this->restartBeacon([$setting => 0]);
     Route::get('/hello', fn () => 'hello');
 
     $this->get('/hello')->assertOk()->assertSee('hello');
@@ -434,7 +461,7 @@ it('logs a broken spool once a minute, and answers normally', function (Closure 
         'Could not create spool',
     ],
     'the limit is reached' => [
-        fn () => config(['laradar-beacon.max_files' => 0]),
+        fn () => test()->restartBeacon(['max_files' => 0]),
         'limit of 0 files (LARADAR_SPOOL_MAX_FILES)',
     ],
 ]);
@@ -444,8 +471,9 @@ it('logs a disk that fills up once a minute, and answers normally', function ():
         mkdir("{$this->directory}/spool{$directory}");
     }
 
-    config(['laradar-beacon.spool' => $spool = ShortWriteStream::SCHEME."://{$this->directory}/spool"]);
+    $spool = ShortWriteStream::SCHEME."://{$this->directory}/spool";
     stream_wrapper_register(ShortWriteStream::SCHEME, ShortWriteStream::class);
+    $this->restartBeacon(['spool' => $spool]);
     Route::get('/hello', fn () => 'hello');
     Fakes::$time = strtotime('2026-12-29 12:00:10');
 
@@ -507,10 +535,12 @@ function separateRecorder(Application $app, string $directory): Recorder
     mkdir("{$directory}/separate");
     $kernel = $app->make(Kernel::class);
     $faults = new FaultLog("{$directory}/spool");
-    $recorder = new Recorder($kernel, spoolWriter("{$directory}/separate/spool"), $faults, new UserRecorder($faults, 'name', ''), new Redactor);
+    $recorder = new Recorder(spoolWriter("{$directory}/separate/spool"), $faults, new Redactor);
+    $requests = new RequestRecorder($kernel, $recorder, new UserRecorder($recorder, $faults, 'name', ''));
 
-    Event::listen(RequestHandled::class, $recorder->responseReady(...));
-    $kernel->whenRequestLifecycleIsLongerThan(-INF, $recorder->requestTerminated(...));
+    $recorder->startRequestsWith($requests->start(...));
+    Event::listen(RequestHandled::class, $requests->responseReady(...));
+    $kernel->whenRequestLifecycleIsLongerThan(-INF, $requests->terminated(...));
 
     return $recorder;
 }

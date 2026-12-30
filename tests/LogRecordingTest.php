@@ -43,8 +43,7 @@ it('records a log line and the request that wrote it', function (): void {
 });
 
 it('records from the configured level on', function (mixed $minimum, array $recorded): void {
-    config(['laradar-beacon.log_level' => $minimum]);
-    $this->enableBeacon();
+    $this->restartBeacon(['log_level' => $minimum]);
     Route::get('/hello', function (): string {
         foreach (['debug', 'info', 'notice', 'warning', 'error', 'critical', 'alert', 'emergency'] as $level) {
             Log::log($level, 'A line.');
@@ -55,7 +54,7 @@ it('records from the configured level on', function (mixed $minimum, array $reco
 
     $this->get('/hello')->assertOk();
 
-    expect(array_slice(array_column(recordsOf($this->directory, 'log'), 'level'), 0, count($recorded)))->toBe($recorded);
+    expect(array_column(recordsOf($this->directory, 'log'), 'level'))->toBe($recorded);
 })->with([
     ['Error', ['error', 'critical', 'alert', 'emergency']],
     ['emergency', ['emergency']],
@@ -64,10 +63,7 @@ it('records from the configured level on', function (mixed $minimum, array $reco
 ]);
 
 it('knows a level in capitals', function (): void {
-    // Turned on here only, so that nothing records from another level on.
-    $this->refreshApplication();
-    config(['laradar-beacon.log_level' => 'error']);
-    $this->enableBeacon();
+    $this->restartBeacon(['log_level' => 'error']);
     Route::get('/hello', function (): string {
         event(new MessageLogged('WARNING', 'Below.'));
         event(new MessageLogged('ERROR', 'At the level.'));

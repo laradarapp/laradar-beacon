@@ -5,45 +5,63 @@ declare(strict_types=1);
 namespace Laradar\Beacon;
 
 use Closure;
-use Illuminate\Foundation\Http\Kernel;
-use Illuminate\Http\Request;
-use Illuminate\Support\Carbon;
 use Ramsey\Uuid\Uuid;
-use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
 use function in_array;
 use function is_string;
 use function json_encode;
-use function max;
 use function strlen;
 use function substr;
 
 /**
- * Collects the records of one HTTP request, and writes them once the response has been sent. Those of a very
- * large request are written in parts, so that they never take much memory.
+ * Collects the records of one execution at a time, and writes them when it ends. Those of a very large one are
+ * written in parts, so that they never take much memory.
  *
  * Records are encoded when they are added. The memory in use is then the bytes that wait to be written,
  * and nothing here keeps an object of the application alive.
  */
 final class Recorder
 {
+    public const string REQUEST = 'request';
+
+    /** Nothing runs that is recorded. */
+    private const int IDLE = 0;
+
+    private const int RECORDING = 1;
+
+    /** The package itself is reading something of the application. */
+    private const int READING = 2;
+
     private const array FATAL_ERRORS = [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR];
 
     /**
-     * At this many records or bytes, a part is written while the request is still running.
+     * At this many records or bytes, a part is written while the execution is still running.
      */
     private const int MAX_RECORDS = 500;
 
     private const int MAX_BYTES = 1024 ** 2;
 
-    private const int MAX_NAME_BYTES = 2100;
+    private int $state = self::IDLE;
 
-    private ?string $traceId = null;
+    /** What reading interrupted. */
+    private int $stateBefore = self::IDLE;
 
-    private ?string $executionId = null;
+    /** Starts the request that is being handled, if there is one. */
+    private ?Closure $startRequest = null;
 
-    private string $requestName = '';
+    /** The type of the execution's own record. */
+    private string $type = '';
+
+    /** What the execution is called, or what finds that out. */
+    private string|Closure $name = '';
+
+    /** Adds the execution's own record after a fatal error. */
+    private ?Closure $ended = null;
+
+    private string $traceId = '';
+
+    private string $executionId = '';
 
     /** The records that wait to be written, one per line. */
     private string $lines = '';
@@ -51,24 +69,12 @@ final class Recorder
     /** How many they are. */
     private int $count = 0;
 
-    private ?Carbon $respondedAt = null;
-
     private bool $endedFatally = false;
 
-    /** Whether the record of the request itself is among those added. */
-    private bool $hasRequest = false;
-
-    /** Whether the package itself is reading something of the application. */
-    private bool $isReading = false;
-
     public function __construct(
-        private readonly Kernel $kernel,
         private readonly SpoolWriter $spool,
         private readonly FaultLog $faults,
-        private readonly UserRecorder $user,
         private readonly Redactor $redactor,
-        private readonly bool $recordsRequests = true,
-        private readonly bool $recordsUsers = true,
     ) {}
 
     /**
@@ -102,11 +108,80 @@ final class Recorder
     }
 
     /**
-     * Whether an HTTP request is being handled. Nothing else is recorded.
+     * A request has no event at its start, so it starts when something first needs it. This is called whenever nothing
+     * runs, and may call start().
+     *
+     * @param  Closure(): void  $start
+     */
+    public function startRequestsWith(Closure $start): void
+    {
+        $this->startRequest = $start;
+    }
+
+    /**
+     * Start an execution. Only call this when none is running.
+     *
+     * @param  string  $type  The type of its own record
+     * @param  string|Closure(): string  $name  What it is called, or what finds that out, which gives nothing while it is unknown
+     * @param  string|null  $traceId  A new one unless given
+     * @param  Closure(): void  $ended  Adds its own record after a fatal error
+     */
+    public function start(string $type, string|Closure $name, ?string $traceId, Closure $ended): void
+    {
+        $this->forget();
+
+        $this->type = $type;
+        $this->name = $name;
+        $this->ended = $ended;
+        $this->traceId = $traceId ?? Uuid::uuid7()->toString();
+        $this->executionId = Uuid::uuid7()->toString();
+        $this->state = self::RECORDING;
+    }
+
+    /**
+     * Whether an execution is running. Other work then belongs to it.
+     */
+    public function isRunning(): bool
+    {
+        if ($this->state === self::IDLE && $this->startRequest instanceof Closure) {
+            ($this->startRequest)();
+        }
+
+        return $this->state !== self::IDLE;
+    }
+
+    /**
+     * Whether a record would be taken now.
      */
     public function isRecording(): bool
     {
-        return ! $this->isReading && $this->kernel->requestStartedAt() instanceof Carbon;
+        return $this->isRunning() && $this->state === self::RECORDING;
+    }
+
+    /**
+     * The type of the current execution's own record.
+     */
+    public function type(): string
+    {
+        return $this->type;
+    }
+
+    /**
+     * What the current execution is called. It is worked out once, because every log line has it.
+     */
+    public function name(): string
+    {
+        if ($this->name instanceof Closure) {
+            $name = ($this->name)();
+
+            if ($name === '') {
+                return '';
+            }
+
+            $this->name = $name;
+        }
+
+        return $this->name;
     }
 
     /**
@@ -119,132 +194,55 @@ final class Recorder
      */
     public function quietly(Closure $read): mixed
     {
-        $this->isReading = true;
+        if ($this->state === self::READING) {
+            return $read();
+        }
+
+        $this->stateBefore = $this->state;
+        $this->state = self::READING;
 
         try {
             return $read();
         } finally {
-            $this->isReading = false;
+            $this->stopReading();
         }
     }
 
     /**
-     * What the current request is called, such as `GET /products/{product}`. Empty while no route is known, and
-     * worked out once from then on, because every log line has it.
-     */
-    public function requestName(): string
-    {
-        if ($this->requestName === '') {
-            $this->requestName = Text::identifier(RequestRecord::of($this->currentRequest())->name(), self::MAX_NAME_BYTES);
-        }
-
-        return $this->requestName;
-    }
-
-    /**
-     * Add a record to those of the current request, if there is one.
+     * Add a record to those of the current execution, if there is one.
      *
      * @param  int  $timestamp  Microseconds since the Unix epoch
      * @param  array<string, mixed>|string  $fields  The type's own fields, in the order of the format specification, or those encoded
      */
     public function add(string $type, int $timestamp, array|string $fields): void
     {
-        // As in isRecording(), without the call: this runs for every record.
-        if ($this->isReading || ! $this->kernel->requestStartedAt() instanceof Carbon) {
+        // This runs for every record, so the usual case takes one comparison.
+        if ($this->state !== self::RECORDING && ! $this->isRecording()) {
             return;
         }
 
-        $this->traceId ??= Uuid::uuid7()->toString();
-        $this->executionId ??= Uuid::uuid7()->toString();
         $this->lines .= self::line($type, $timestamp, $this->traceId, $this->executionId, $fields);
         $this->count++;
 
         if ($this->count >= self::MAX_RECORDS || strlen($this->lines) >= self::MAX_BYTES) {
-            $this->write();
+            $this->write(mayMeasure: $this->type !== self::REQUEST);
         }
     }
 
     /**
-     * Note when the response was ready, so that work done after sending it is not counted.
+     * End the current execution and write what waits. The response of a request must have been sent.
      */
-    public function responseReady(): void
+    public function finish(): void
     {
-        try {
-            $this->respondedAt = Carbon::now();
-        } catch (Throwable) {
-            // Never the host application's problem.
-        }
-    }
-
-    /**
-     * Measure the spool and write the records, once the response has been sent.
-     */
-    public function requestTerminated(Carbon $startedAt, Request $request, Response $response): void
-    {
-        // When one step fails, that is no reason to lose the records.
-        $this->attempt(fn () => $this->spool->measure());
-        $this->attempt(fn () => $this->respondedAt instanceof Carbon
-            ? $this->addRequest($startedAt, $this->respondedAt, $request, $response->getStatusCode())
-            : null);
-        $this->attempt(fn () => $this->addUser($this->respondedAt ?? Carbon::now()));
-        $this->attempt($this->write(...));
+        $this->attempt(fn () => $this->write(mayMeasure: true));
 
         $this->forget();
     }
 
     /**
-     * Note that PHP is ending the request with a fatal error.
+     * Do one step of several, so that its failure is no reason to lose the records of the others.
      */
-    public function fatalErrorReported(): void
-    {
-        $this->endedFatally = true;
-
-        // The error may have come while the package was reading, and must be recorded all the same.
-        $this->isReading = false;
-    }
-
-    /**
-     * Write the records of a request that a fatal error has ended. Laravel has reported the error by now.
-     */
-    public function processEnded(): void
-    {
-        try {
-            $startedAt = $this->kernel->requestStartedAt();
-
-            // A warning silenced since then replaces the last error, so that alone does not tell.
-            if (! $startedAt instanceof Carbon
-                || ! $this->endedFatally && ! in_array(error_get_last()['type'] ?? null, self::FATAL_ERRORS, true)) {
-                return;
-            }
-
-            // PHP may be out of memory, so what is ready goes first and as it is.
-            $this->attempt($this->write(...));
-            $this->addRequest($startedAt, $endedAt = Carbon::now(), $this->currentRequest(), 500);
-            $this->attempt(fn () => $this->addUser($endedAt, afterFatalError: true));
-            $this->write();
-        } catch (Throwable $fault) {
-            $this->faults->report($fault);
-        }
-    }
-
-    /**
-     * Start afresh. The process of a request may handle others, which must not inherit anything.
-     */
-    public function forget(): void
-    {
-        $this->traceId = null;
-        $this->executionId = null;
-        $this->requestName = '';
-        $this->lines = '';
-        $this->count = 0;
-        $this->respondedAt = null;
-        $this->endedFatally = false;
-        $this->hasRequest = false;
-        $this->isReading = false;
-        $this->redactor->forget();
-    }
-
-    private function attempt(Closure $step): void
+    public function attempt(Closure $step): void
     {
         try {
             $step();
@@ -253,59 +251,84 @@ final class Recorder
         }
     }
 
-    private function addRequest(Carbon $startedAt, Carbon $endedAt, Request $request, int $status): void
+    /**
+     * Note that PHP is ending the process with a fatal error.
+     */
+    public function fatalErrorReported(): void
     {
-        // A fatal error after the response leads here twice. The first time knew the real status.
-        if (! $this->recordsRequests || $this->hasRequest) {
-            return;
-        }
+        $this->endedFatally = true;
 
-        $timestamp = $this->microseconds($startedAt);
-
-        $this->add('request', $timestamp, RequestRecord::of($request)->fields(
-            // The system clock can be set back while a request runs.
-            duration: max(0, $this->microseconds($endedAt) - $timestamp),
-            status: $status,
-            user: $this->quietly($this->user->id(...)),
-        ));
-        $this->hasRequest = true;
-    }
-
-    private function addUser(Carbon $endedAt, bool $afterFatalError = false): void
-    {
-        $fields = $this->recordsUsers ? $this->quietly(fn (): ?array => $this->user->fields($afterFatalError)) : null;
-
-        if ($fields !== null) {
-            $this->add('user', $this->microseconds($endedAt), $fields);
-        }
+        // The error may have come while the package was reading, and must be recorded all the same.
+        $this->stopReading();
     }
 
     /**
-     * Looked up each time, because the next request under Octane has an application of its own.
+     * Write the records of an execution that a fatal error has ended. Laravel has reported the error by now.
      */
-    private function currentRequest(): Request
+    public function processEnded(): void
     {
-        return $this->kernel->getApplication()->make('request');
+        $this->attempt(function (): void {
+            $this->stopReading();
+
+            // A warning silenced since then replaces the last error, so that alone does not tell.
+            if (! $this->endedFatally && ! in_array(error_get_last()['type'] ?? null, self::FATAL_ERRORS, true)
+                || ! $this->isRecording()) {
+                return;
+            }
+
+            $mayMeasure = $this->type !== self::REQUEST;
+
+            // PHP may be out of memory, so what is ready goes first and as it is.
+            $this->attempt(fn () => $this->write($mayMeasure));
+            $this->attempt(fn () => $this->ended instanceof Closure ? ($this->ended)() : null);
+            $this->write($mayMeasure);
+        });
+    }
+
+    /**
+     * Start afresh. A process may run many executions, which must not inherit anything.
+     */
+    public function forget(): void
+    {
+        $this->state = self::IDLE;
+        $this->type = '';
+        $this->name = '';
+        $this->ended = null;
+        $this->traceId = '';
+        $this->executionId = '';
+        $this->lines = '';
+        $this->count = 0;
+        $this->endedFatally = false;
+        $this->redactor->forget();
+    }
+
+    private function stopReading(): void
+    {
+        if ($this->state === self::READING) {
+            $this->state = $this->stateBefore;
+        }
     }
 
     /**
      * Write what waits as one chunk. It is let go first, so that a failure loses it but never repeats it.
      *
-     * This may run before the response has been sent, so it must not measure the spool.
+     * @param  bool  $mayMeasure  Never before a response has been sent: counting a large spool takes long enough to notice
      */
-    private function write(): void
+    private function write(bool $mayMeasure): void
     {
         $lines = $this->lines;
         $this->lines = '';
         $this->count = 0;
 
-        if ($lines !== '') {
-            $this->spool->write($lines);
+        if ($lines === '') {
+            return;
         }
-    }
 
-    private function microseconds(Carbon $time): int
-    {
-        return (int) $time->format('Uu');
+        if ($mayMeasure) {
+            // A spool that cannot be measured may still take the records.
+            $this->attempt($this->spool->measure(...));
+        }
+
+        $this->spool->write($lines);
     }
 }

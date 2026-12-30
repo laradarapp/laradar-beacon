@@ -67,8 +67,8 @@ final readonly class LogRecorder
                     ? Text::message($error, self::MAX_MESSAGE_BYTES)
                     : Text::clean($message, self::MAX_MESSAGE_BYTES),
                 'context' => (object) $this->redactor->redact($event->context),
-                'execution_type' => 'request',
-                'execution_name' => $this->recorder->requestName(),
+                'execution_type' => $this->recorder->type(),
+                'execution_name' => $this->recorder->name(),
             ];
             $bytes = $this->redactor->bytes();
             $encoded = $bytes > Redactor::MAX_BYTES ? '' : Recorder::encode($fields);

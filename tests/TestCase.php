@@ -55,6 +55,22 @@ abstract class TestCase extends Testbench
     }
 
     /**
+     * Start the application again with these settings of the package, which it reads when it boots.
+     *
+     * @param  array<string, mixed>  $settings
+     */
+    public function restartBeacon(array $settings): void
+    {
+        $this->refreshApplication();
+
+        foreach ($settings as $name => $value) {
+            config(["laradar-beacon.{$name}" => $value]);
+        }
+
+        $this->enableBeacon();
+    }
+
+    /**
      * Give the application a base path of its own, with these PHP files and the real packages in vendor/.
      *
      * @param  array<string, string>  $files  The code of each file, by path
