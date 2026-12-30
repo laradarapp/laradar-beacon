@@ -63,7 +63,7 @@ final readonly class JobName
             $class = match ($class) {
                 CallQueuedClosure::class => self::closure($displayName),
                 QueuedCommand::class => CommandName::inLine($displayName),
-                default => $displayName,
+                default => $displayName === '' ? $class : $displayName,
             };
         }
 

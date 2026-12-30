@@ -150,8 +150,9 @@ final class Recorder
      * @param  string|Closure(): string  $name  What it is called, or what finds that out, which gives nothing while it is unknown
      * @param  string|null  $traceId  A new one unless given
      * @param  (Closure(): void)|null  $ended  Adds its own record after a fatal error
+     * @param  string|null  $executionId  A new one unless given
      */
-    public function start(string $type, string|Closure $name, ?string $traceId, ?Closure $ended = null): void
+    public function start(string $type, string|Closure $name, ?string $traceId, ?Closure $ended = null, ?string $executionId = null): void
     {
         $this->forget();
 
@@ -159,7 +160,7 @@ final class Recorder
         $this->name = $name;
         $this->ended = $ended;
         $this->traceId = $traceId ?? Uuid::uuid7()->toString();
-        $this->executionId = Uuid::uuid7()->toString();
+        $this->executionId = $executionId ?? Uuid::uuid7()->toString();
         $this->state = self::RECORDING;
     }
 
@@ -197,6 +198,14 @@ final class Recorder
     public function traceId(): ?string
     {
         return $this->isRunning() ? $this->traceId : null;
+    }
+
+    /**
+     * The id of the current execution, or null when nothing is recorded.
+     */
+    public function executionId(): ?string
+    {
+        return $this->isRunning() && $this->executionId !== '' ? $this->executionId : null;
     }
 
     /**

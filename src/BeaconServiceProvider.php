@@ -7,6 +7,11 @@ namespace Laradar\Beacon;
 use Closure;
 use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\CommandStarting;
+use Illuminate\Console\Events\ScheduledBackgroundTaskFinished;
+use Illuminate\Console\Events\ScheduledTaskFailed;
+use Illuminate\Console\Events\ScheduledTaskFinished;
+use Illuminate\Console\Events\ScheduledTaskSkipped;
+use Illuminate\Console\Events\ScheduledTaskStarting;
 use Illuminate\Contracts\Debug\ExceptionHandler as ExceptionHandlerContract;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Contracts\Http\Kernel as KernelContract;
@@ -101,6 +106,13 @@ final class BeaconServiceProvider extends ServiceProvider
             $commands = new CommandRecorder($recorder, $faults, $user, $trace, isIgnored: in_array('command', $ignored, true));
             $events->listen(CommandStarting::class, $commands->commandStarting(...));
             $events->listen(CommandFinished::class, $commands->commandFinished(...));
+
+            $tasks = new ScheduledTaskRecorder($recorder, $faults, $user, $trace, isIgnored: in_array('scheduled_task', $ignored, true));
+            $events->listen(ScheduledTaskStarting::class, $tasks->taskStarting(...));
+            $events->listen(ScheduledTaskFinished::class, $tasks->taskFinished(...));
+            $events->listen(ScheduledTaskFailed::class, $tasks->taskFailed(...));
+            $events->listen(ScheduledTaskSkipped::class, $tasks->taskSkipped(...));
+            $events->listen(ScheduledBackgroundTaskFinished::class, $tasks->backgroundTaskFinished(...));
         }
 
         if (! in_array('query', $ignored, true)) {

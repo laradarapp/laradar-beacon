@@ -36,7 +36,7 @@ final class Text
     /** What a text without a slash has when a rule applies to it. identifier() relies on the capital letters and the backtick. */
     private const array SIGNS = [
         'SQLSTATE[', '(Connection: ', 'DETAIL:', "Duplicate entry '",
-        'HTTP request returned status code ', 'resulted in a `', 'The ',
+        'HTTP request returned status code ', 'resulted in a `', 'The ', 'Scheduled command [',
     ];
 
     /** The base path that the pattern is for. It is the same for every request of a process. */
@@ -82,7 +82,7 @@ final class Text
             return $text;
         }
 
-        return self::cut(self::withoutUrls(self::withoutDatabaseValues(self::withoutSourceCode(self::withoutResponseBody(self::withoutRequestPath($text))))), $maxBytes);
+        return self::cut(self::withoutUrls(self::withoutDatabaseValues(self::withoutSourceCode(self::withoutResponseBody(self::withoutRequestPath(self::withoutCommandLine($text)))))), $maxBytes);
     }
 
     /**
@@ -184,6 +184,22 @@ final class Text
         }
 
         return false;
+    }
+
+    /**
+     * Laravel's message for a scheduled command that failed quotes the whole line for the shell. That goes on up to the
+     * last such ending, because it may hold anything, or up to the end of the text, where window() cut it.
+     *
+     * This goes first, because the line can hold what the other rules look for, and they would take the ending with it.
+     */
+    private static function withoutCommandLine(string $text): string
+    {
+        return (string) preg_replace_callback(
+            '/(Scheduled command \[)(?:(.*)(?=\] failed with exit code \[)|(.*))/s',
+            fn (array $line): string => $line[1].CommandName::inShell($line[3] ?? $line[2]),
+            $text,
+            1,
+        );
     }
 
     /**

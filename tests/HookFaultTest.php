@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Schedule;
 use Laradar\Beacon\FaultLog;
 use Laradar\Beacon\Tests\Fakes;
 use Symfony\Component\Console\Input\StringInput;
@@ -86,6 +87,20 @@ it('leaves work outside a request alone when a hook fails', function (Closure $w
         app('queue.worker')->runNextJob('database', 'default', new WorkerOptions(sleep: 0, maxTries: 1));
 
         return [DB::table('jobs')->count(), DB::table('failed_jobs')->count()];
+    }],
+    'scheduled task' => [function (ConsoleKernel $kernel): array {
+        config(['cache.default' => 'array']);
+        $ran = [];
+
+        foreach (['first', 'second'] as $name) {
+            Schedule::call(function () use (&$ran, $name): void {
+                $ran[] = $name;
+
+                throw new DomainException('Out of stock');
+            })->everyMinute()->name($name);
+        }
+
+        return [$kernel->handle(new StringInput('schedule:run'), new BufferedOutput), $ran];
     }],
 ]);
 

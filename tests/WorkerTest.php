@@ -84,15 +84,10 @@ it('writes every job of a worker that goes on waiting', function (): void {
     console($this->base, ['jobs:queue', 'signs in', 'second', 'third', 'fourth', 'fifth'])->run();
     $worker = console($this->base, ['queue:work', '--sleep=1'])->start();
 
-    for ($waited = 0; $waited < 300 && count(recordsOf($this->directory, 'job_attempt')) < 5; $waited++) {
-        usleep(100_000);
-    }
-
+    $attempts = awaitRecords($this->directory, 'job_attempt', 5);
     $isRunning = $worker->running();
     $worker->signal(SIGTERM);
     $worker->wait();
-
-    $attempts = recordsOf($this->directory, 'job_attempt');
 
     expect($isRunning)->toBeTrue()
         ->and(array_column($attempts, 'outcome'))->toBe(array_fill(0, 5, 'processed'))
@@ -106,12 +101,8 @@ it('writes every job of a worker that goes on waiting', function (): void {
 it('records a job on the background connection in the process that runs it', function (): void {
     console($this->base, ['jobs:queue', 'second', '--connection=background'])->run();
 
-    for ($waited = 0; $waited < 300 && count(recordsOf($this->directory, 'command')) < 2; $waited++) {
-        usleep(100_000);
-    }
-
+    $commands = array_column(awaitRecords($this->directory, 'command', 2), 'execution_id', 'name');
     $attempt = recordsOf($this->directory, 'job_attempt')[0];
-    $commands = array_column(recordsOf($this->directory, 'command'), 'execution_id', 'name');
 
     expect($attempt)->toMatchArray(['class' => 'ConsoleJob', 'queue' => 'sync', 'outcome' => 'processed'])
         ->and($commands['invoke-serialized-closure'])->toBe($attempt['execution_id'])

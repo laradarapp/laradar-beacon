@@ -180,6 +180,20 @@ function consoleApplication(string $directory): string
 }
 
 /**
+ * Wait for this many records of a type, which another process writes.
+ *
+ * @return list<array<string, mixed>>
+ */
+function awaitRecords(string $directory, string $type, int $count): array
+{
+    for ($waited = 0; $waited < 300 && count(recordsOf($directory, $type)) < $count; $waited++) {
+        usleep(100_000);
+    }
+
+    return recordsOf($directory, $type);
+}
+
+/**
  * A process that runs one command line of that application.
  *
  * @param  list<string>  $arguments

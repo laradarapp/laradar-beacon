@@ -30,8 +30,8 @@ return [
 
     /*
      * Record types that are never recorded, separated by commas: request, query, outgoing_request,
-     * exception, cache_event, log, user, command, queued_job and job_attempt. What happens in a request, command or
-     * job is recorded even if that itself is not.
+     * exception, cache_event, log, user, queued_job, job_attempt, command and scheduled_task. What
+     * happens in a request, job, command or task is recorded even if that itself is not.
      */
     'ignore' => env('LARADAR_IGNORE', ''),
 

@@ -191,6 +191,18 @@ it('rebuilds the message of a job that ran out of attempts or time', function (s
     [TimeoutExceededException::class, ' has timed out.'],
 ]);
 
+it('names a scheduled command that failed, and nothing else of its line', function (string $text, string $clean): void {
+    expect(Text::clean($text, 1000))->toBe($clean)
+        ->and(Text::identifier($text, 1000))->toBe($clean);
+})->with([
+    'as Laravel says it' => ["Scheduled command ['/usr/bin/php' 'artisan' orders:export 'marker' --token='marker'] failed with exit code [3].", 'Scheduled command [orders:export] failed with exit code [3].'],
+    'within other text' => ["DomainException: Scheduled command [backup marker] failed with exit code [3]. in run.php\n#0", "DomainException: Scheduled command [backup] failed with exit code [3]. in run.php\n#0"],
+    'an address in the line' => ['Scheduled command [curl https://example.com/marker] failed with exit code [3].', 'Scheduled command [curl] failed with exit code [3].'],
+    'brackets in the line' => ['Scheduled command [backup [marker] failed marker] failed with exit code [3].', 'Scheduled command [backup] failed with exit code [3].'],
+    'without the ending' => ['Scheduled command [php artisan orders:export mark', 'Scheduled command [orders:export'],
+    'two of them' => ['Scheduled command [a marker] failed with exit code [1]. Scheduled command [b marker] failed with exit code [2].', 'Scheduled command [a] failed with exit code [2].'],
+]);
+
 it('keeps the values of an array bound by mistake out of a copied message', function (): void {
     try {
         config(['database.connections.memory' => ['driver' => 'sqlite', 'database' => ':memory:']]);

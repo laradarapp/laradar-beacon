@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Laradar\Beacon;
 
+use Illuminate\Console\Scheduling\ScheduleRunCommand;
 use Illuminate\Contracts\Console\Kernel as ConsoleKernel;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Http\Kernel;
@@ -25,7 +26,8 @@ final readonly class ExceptionRecorder
      * What reports an exception that nothing in the application caught.
      */
     private const array FRAMEWORK_REPORTERS = [
-        Kernel::class, Pipeline::class, ConsoleKernel::class, Worker::class, HandleExceptions::class,
+        Kernel::class, Pipeline::class, ConsoleKernel::class, Worker::class,
+        ScheduleRunCommand::class, HandleExceptions::class,
     ];
 
     public function __construct(
