@@ -6,14 +6,19 @@ use Illuminate\Auth\GenericUser;
 use Illuminate\Foundation\Console\Kernel as ConsoleKernel;
 use Illuminate\Mail\Message;
 use Illuminate\Mail\SentMessage;
+use Illuminate\Notifications\Events\NotificationSent;
+use Illuminate\Notifications\Messages\MailMessage;
+use Illuminate\Notifications\Notification as BaseNotification;
 use Illuminate\Queue\WorkerOptions;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schedule;
@@ -65,6 +70,27 @@ it('leaves the application alone when a hook fails', function (Closure $action):
         config(['mail.default' => 'array']);
 
         return Mail::raw('A message.', fn (Message $message) => $message->to('zoe@example.com')) instanceof SentMessage ? 'sent' : 'not sent';
+    }],
+    'notification' => [function (): string {
+        config(['mail.default' => 'array']);
+        $sent = '';
+        Event::listen(NotificationSent::class, function (NotificationSent $event) use (&$sent): void {
+            $sent = $event->channel;
+        });
+        Notification::route('mail', 'zoe@example.com')->notifyNow(new class extends BaseNotification
+        {
+            public function via(): string
+            {
+                return 'mail';
+            }
+
+            public function toMail(): MailMessage
+            {
+                return (new MailMessage)->line('A message.');
+            }
+        });
+
+        return $sent;
     }],
 ]);
 

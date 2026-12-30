@@ -24,6 +24,9 @@ use Illuminate\Log\Context\Events\ContextDehydrating;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Mail\Events\MessageSent;
+use Illuminate\Notifications\Events\NotificationFailed;
+use Illuminate\Notifications\Events\NotificationSending;
+use Illuminate\Notifications\Events\NotificationSent;
 use Illuminate\Queue\Events\JobAttempted;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobPopping;
@@ -135,6 +138,13 @@ final class BeaconServiceProvider extends ServiceProvider
             $mail = new MailRecorder($recorder, $faults);
             $events->listen(MessageSending::class, $mail->messageSending(...));
             $events->listen(MessageSent::class, $mail->messageSent(...));
+        }
+
+        if (! in_array('notification', $ignored, true)) {
+            $notifications = new NotificationRecorder($recorder, $faults);
+            $events->listen(NotificationSending::class, $notifications->notificationSending(...));
+            $events->listen(NotificationFailed::class, $notifications->notificationFailed(...));
+            $events->listen(NotificationSent::class, $notifications->notificationSent(...));
         }
 
         if (! in_array('log', $ignored, true)) {
