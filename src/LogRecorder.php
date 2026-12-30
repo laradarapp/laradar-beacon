@@ -14,6 +14,7 @@ use function is_array;
 use function is_string;
 use function str_starts_with;
 use function strlen;
+use function strtolower;
 
 /**
  * Records the log lines of the application, from a minimum level on, with their context.
@@ -51,7 +52,7 @@ final readonly class LogRecorder
         try {
             $message = (string) $event->message;
 
-            if (in_array($event->level, $this->skippedLevels, true)
+            if (in_array(strtolower((string) $event->level), $this->skippedLevels, true)
                 || ! $this->recorder->isRecording()
                 || str_starts_with($message, FaultLog::PREFIX)) {
                 return;

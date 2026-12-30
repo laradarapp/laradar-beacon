@@ -63,6 +63,23 @@ it('records from the configured level on', function (mixed $minimum, array $reco
     [null, ['debug', 'info', 'notice', 'warning', 'error', 'critical', 'alert', 'emergency']],
 ]);
 
+it('knows a level in capitals', function (): void {
+    // Turned on here only, so that nothing records from another level on.
+    $this->refreshApplication();
+    config(['laradar-beacon.log_level' => 'error']);
+    $this->enableBeacon();
+    Route::get('/hello', function (): string {
+        event(new MessageLogged('WARNING', 'Below.'));
+        event(new MessageLogged('ERROR', 'At the level.'));
+
+        return 'hello';
+    });
+
+    $this->get('/hello')->assertOk();
+
+    expect(array_column(recordsOf($this->directory, 'log'), 'level'))->toBe(['ERROR']);
+});
+
 it('has no name for a request without a route yet', function (): void {
     $this->app->make(Kernel::class)->pushMiddleware(LoggingMiddleware::class);
     Route::get('/hello', fn () => 'hello');
