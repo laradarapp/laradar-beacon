@@ -3,13 +3,12 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Console\Kernel as ConsoleKernelContract;
-use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Filesystem\Filesystem;
 use Illuminate\Foundation\Console\Kernel as ConsoleKernel;
 use Illuminate\Process\PendingProcess;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Facades\Process;
-use Illuminate\Support\Facades\Schema;
 use Laradar\Beacon\Redactor;
 use Laradar\Beacon\SpoolUsage;
 use Laradar\Beacon\SpoolWriter;
@@ -17,6 +16,12 @@ use Laradar\Beacon\Tests\TestCase;
 use Symfony\Component\Finder\Finder;
 
 require_once __DIR__.'/functions.php';
+
+/** The tables of Laravel's database queue, for SQLite. */
+const QUEUE_TABLES = <<<'SQL'
+    create table jobs (id integer primary key autoincrement, queue text, payload text, attempts integer, reserved_at integer, available_at integer, created_at integer);
+    create table failed_jobs (id integer primary key autoincrement, uuid text, connection text, queue text, payload text, exception text, failed_at text);
+    SQL;
 
 pest()->extend(TestCase::class)->in(__DIR__);
 
@@ -112,24 +117,7 @@ function useDatabaseQueue(): void
     useDatabase();
     config(['queue.default' => 'database', 'queue.connections.database.connection' => null, 'queue.failed.database' => 'memory']);
 
-    Schema::create('jobs', function (Blueprint $table): void {
-        $table->id();
-        $table->string('queue');
-        $table->longText('payload');
-        $table->unsignedInteger('attempts');
-        $table->unsignedInteger('reserved_at')->nullable();
-        $table->unsignedInteger('available_at');
-        $table->unsignedInteger('created_at');
-    });
-    Schema::create('failed_jobs', function (Blueprint $table): void {
-        $table->id();
-        $table->string('uuid')->unique();
-        $table->text('connection');
-        $table->text('queue');
-        $table->longText('payload');
-        $table->longText('exception');
-        $table->timestamp('failed_at')->useCurrent();
-    });
+    DB::unprepared(QUEUE_TABLES);
 }
 
 /**
@@ -184,7 +172,7 @@ function consoleApplication(string $directory): string
         (new Filesystem)->ensureDirectoryExists("{$base}/{$path}");
     }
 
-    touch("{$base}/database.sqlite");
+    (new PDO("sqlite:{$base}/database.sqlite"))->exec(QUEUE_TABLES);
     file_put_contents("{$base}/artisan", '<?php require '.var_export(__DIR__.'/console.php', true).';');
     symlink("{$base}/storage/laradar", "{$directory}/spool");
 

@@ -68,6 +68,9 @@ final class Recorder
     /** Adds the execution's own record after a fatal error. */
     private ?Closure $ended = null;
 
+    /** Adds the records of what runs within the execution then. */
+    private ?Closure $interrupted = null;
+
     private string $traceId = '';
 
     private string $executionId = '';
@@ -131,14 +134,24 @@ final class Recorder
     }
 
     /**
+     * What runs within an execution may have a record of its own, which a fatal error must not lose either.
+     *
+     * @param  Closure(): void  $interrupted  Adds those records, before that of the execution itself
+     */
+    public function whenInterrupted(Closure $interrupted): void
+    {
+        $this->interrupted = $interrupted;
+    }
+
+    /**
      * Start an execution. Only call this when none is running.
      *
      * @param  string  $type  The type of its own record
      * @param  string|Closure(): string  $name  What it is called, or what finds that out, which gives nothing while it is unknown
      * @param  string|null  $traceId  A new one unless given
-     * @param  Closure(): void  $ended  Adds its own record after a fatal error
+     * @param  (Closure(): void)|null  $ended  Adds its own record after a fatal error
      */
-    public function start(string $type, string|Closure $name, ?string $traceId, Closure $ended): void
+    public function start(string $type, string|Closure $name, ?string $traceId, ?Closure $ended = null): void
     {
         $this->forget();
 
@@ -320,6 +333,24 @@ final class Recorder
     }
 
     /**
+     * Record again, although what the package was reading never came to its end.
+     */
+    public function stopReading(): void
+    {
+        if ($this->state === self::READING) {
+            $this->state = $this->stateBefore;
+        }
+    }
+
+    /**
+     * Write what waits now, because the process is about to be killed.
+     */
+    public function writeNow(): void
+    {
+        $this->attempt(fn () => $this->write(mayMeasure: $this->type !== self::REQUEST));
+    }
+
+    /**
      * Write the records of an execution that a fatal error has ended. Laravel has reported the error by now.
      */
     public function processEnded(): void
@@ -337,6 +368,7 @@ final class Recorder
 
             // PHP may be out of memory, so what is ready goes first and as it is.
             $this->attempt(fn () => $this->write($mayMeasure));
+            $this->attempt(fn () => $this->interrupted instanceof Closure ? ($this->interrupted)() : null);
             $this->attempt(fn () => $this->ended instanceof Closure ? ($this->ended)() : null);
             $this->write($mayMeasure);
         });
@@ -369,13 +401,6 @@ final class Recorder
         if (in_array($type, self::LATE_TYPES, true)) {
             $this->lines = self::line($type, $timestamp, $this->traceId, $this->executionId, $fields);
             $this->write(mayMeasure: true);
-        }
-    }
-
-    private function stopReading(): void
-    {
-        if ($this->state === self::READING) {
-            $this->state = $this->stateBefore;
         }
     }
 

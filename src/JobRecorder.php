@@ -11,6 +11,7 @@ use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Queue\Events\JobQueued;
 use Illuminate\Queue\Events\JobReleasedAfterException;
+use Illuminate\Queue\Events\JobTimedOut;
 use Illuminate\Queue\Jobs\SyncJob;
 use Throwable;
 use WeakMap;
@@ -49,6 +50,8 @@ final class JobRecorder
         private readonly bool $isIgnored = false,
     ) {
         $this->attempts = new WeakMap;
+
+        $recorder->whenInterrupted($this->interrupted(...));
     }
 
     public function jobQueued(JobQueued $event): void
@@ -71,7 +74,7 @@ final class JobRecorder
             if ($isExecution) {
                 // A worker keeps its guards, and with them the user of an earlier job.
                 $this->user->ignoreCurrent();
-                $this->recorder->start('job', $fields['class'], $this->trace->received(), fn () => $this->end($job, self::RELEASED, afterFatalError: true));
+                $this->recorder->start('job', $fields['class'], $this->trace->received());
             }
 
             $this->attempts[$job] = new JobAttempt($fields, hrtime(true), $isExecution);
@@ -118,6 +121,30 @@ final class JobRecorder
     }
 
     /**
+     * The worker usually kills itself right after this, so everything is written now. It may also throw instead, and
+     * then announce the outcome after all.
+     *
+     * The alarm can still go off when an attempt is over, and then there is nothing left to record.
+     */
+    public function jobTimedOut(JobTimedOut $event): void
+    {
+        $attempt = $this->attempts[$event->job] ?? null;
+
+        if (! $attempt instanceof JobAttempt) {
+            return;
+        }
+
+        $this->recorder->stopReading();
+        $this->recorder->attempt($this->interrupted(...));
+
+        if ($attempt->isExecution) {
+            $this->recorder->finish(mayReport: true);
+        } else {
+            $this->recorder->writeNow();
+        }
+    }
+
+    /**
      * The worker is done with the last job, and whatever it reports from now on is its own.
      */
     public function workerMovedOn(): void
@@ -126,9 +153,26 @@ final class JobRecorder
     }
 
     /**
+     * Record the attempts that something has ended from outside, the innermost first.
+     */
+    private function interrupted(): void
+    {
+        $jobs = [];
+
+        foreach ($this->attempts as $job => $attempt) {
+            $jobs[] = $job;
+        }
+
+        foreach (array_reverse($jobs) as $job) {
+            // A queue hands the job out again, but nobody runs a synchronous one a second time.
+            $this->end($job, $job instanceof SyncJob ? self::FAILED : self::RELEASED, isInterrupted: true);
+        }
+    }
+
+    /**
      * @param  string  $otherwise  The outcome when none is known
      */
-    private function end(Job $job, string $otherwise, bool $afterFatalError = false): void
+    private function end(Job $job, string $otherwise, bool $isInterrupted = false): void
     {
         $attempt = $this->attempts[$job] ?? null;
 
@@ -150,7 +194,7 @@ final class JobRecorder
         }
 
         if ($attempt->isExecution) {
-            $this->user->add($endedAt, $afterFatalError);
+            $this->user->add($endedAt, afterFatalError: $isInterrupted);
         }
     }
 

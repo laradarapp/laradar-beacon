@@ -2,12 +2,14 @@
 
 declare(strict_types=1);
 
+use Illuminate\Auth\GenericUser;
 use Illuminate\Bus\Batchable;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Auth\User;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Queue\Events\JobAttempted;
+use Illuminate\Queue\Events\JobTimedOut;
 use Illuminate\Queue\MaxAttemptsExceededException;
 use Illuminate\Queue\WorkerOptions;
 use Illuminate\Support\Facades\Artisan;
@@ -23,6 +25,8 @@ use Illuminate\Support\Facades\Schema;
 use Laradar\Beacon\Tests\Fakes;
 use Symfony\Component\Console\Input\StringInput;
 use Symfony\Component\Console\Output\BufferedOutput;
+
+use function Illuminate\Support\defer;
 
 beforeEach(function (): void {
     useDatabaseQueue();
@@ -111,6 +115,50 @@ it('keeps the log line of a job although reporting it ran another', function ():
     expect($attempts)->toHaveCount(1)
         ->and(array_column(recordsOf($this->directory, 'log'), 'execution_id'))->toBe([$attempts[0]['execution_id']])
         ->and(spoolBytes($this->directory))->not->toContain("select 'reporting'");
+});
+
+it('records an attempt once when its alarm goes off at its very end', function (): void {
+    // Laravel runs deferred callbacks after the outcome is known, and before the attempt is recorded.
+    dispatch(new RecordedJob(function (RecordedJob $job): void {
+        $timedOut = new JobTimedOut('database', $job->job);
+        defer(fn () => event($timedOut));
+        // As during a rest between two jobs.
+        $this->late = $timedOut;
+    }));
+
+    runNextJob();
+    $written = recordsOf($this->directory, 'job_attempt');
+    event($this->late);
+
+    expect(array_column($written, 'outcome'))->toBe(['processed'])
+        ->and(recordsOf($this->directory, 'job_attempt'))->toBe($written);
+});
+
+it('records an attempt whose alarm goes off while the package reads the user', function (): void {
+    dispatch(new RecordedJob(function (RecordedJob $job): void {
+        Auth::setUser(new class($job->job) extends GenericUser
+        {
+            public function __construct(private ?object $job)
+            {
+                parent::__construct([]);
+            }
+
+            public function getAuthIdentifier(): int
+            {
+                [$job, $this->job] = [$this->job, null];
+                $job && event(new JobTimedOut('database', $job));
+
+                return 1207;
+            }
+        });
+
+        report(new DomainException('Out of stock'));
+    }));
+
+    runNextJob();
+
+    expect(array_column(recordsOf($this->directory, 'job_attempt'), 'outcome'))->toBe(['released'])
+        ->and(recordsOf($this->directory, 'user')[0]['id'])->toBe('1207');
 });
 
 it('takes nothing for a failed job once the worker has moved on', function (): void {

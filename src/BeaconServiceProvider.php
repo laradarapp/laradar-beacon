@@ -24,6 +24,7 @@ use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Queue\Events\JobQueued;
 use Illuminate\Queue\Events\JobReleasedAfterException;
+use Illuminate\Queue\Events\JobTimedOut;
 use Illuminate\Queue\Events\Looping;
 use Illuminate\Queue\Events\WorkerStopping;
 use Illuminate\Support\Arr;
@@ -168,6 +169,7 @@ final class BeaconServiceProvider extends ServiceProvider
         $events->listen(JobProcessing::class, $jobs->jobStarting(...));
         $events->listen([JobProcessed::class, JobFailed::class, JobReleasedAfterException::class], $jobs->outcomeKnown(...));
         $events->listen(JobAttempted::class, $jobs->jobAttempted(...));
+        $events->listen(JobTimedOut::class, $jobs->jobTimedOut(...));
         $events->listen([Looping::class, JobPopping::class, WorkerStopping::class], fn () => $jobs->workerMovedOn());
     }
 
