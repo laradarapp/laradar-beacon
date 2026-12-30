@@ -73,6 +73,10 @@ final class BeaconServiceProvider extends ServiceProvider
             });
         }
 
+        if (! in_array('cache_event', $ignored, true)) {
+            $events->listen(array_keys(CacheRecorder::EVENTS), (new CacheRecorder($recorder, $faults))->cacheUsed(...));
+        }
+
         $this->whenResolved(ExceptionHandlerContract::class, function (ExceptionHandlerContract $handler) use ($recorder, $faults, $user, $ignored): void {
             if (! $handler instanceof ExceptionHandler) {
                 return;
