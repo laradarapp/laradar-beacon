@@ -125,6 +125,12 @@ final readonly class LogRecorder implements RecordEncoder
 
             $context = $this->redactor->redact($event->context);
             $bytes = $this->redactor->bytes();
+
+            if ($bytes > Redactor::MAX_BYTES) {
+                // Only its size is recorded, and the search for an exception takes memory too.
+                $context = [];
+            }
+
             $error = $this->redactor->mayHoldException() ? $this->errorToRebuild($event->context) : null;
             $message = $error instanceof Throwable
                 ? Text::message($error, self::MAX_MESSAGE_BYTES)
