@@ -46,8 +46,10 @@ final class CommandRecorder
     public function commandStarting(CommandStarting $event): void
     {
         try {
-            // A command that other work calls belongs to that work.
-            if (in_array($event->command, self::RUNNERS, true) || $this->recorder->isRunning()) {
+            // A command that other work calls belongs to that work, and so does one that is called to report its failure.
+            if (in_array($event->command, self::RUNNERS, true)
+                || $this->recorder->isRunning()
+                || $this->recorder->isEnding() && ExceptionRecorder::isReporting()) {
                 return;
             }
 

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Console\Command;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Foundation\Auth\User;
 use Illuminate\Http\Request;
@@ -224,6 +225,33 @@ it('records nothing that was typed where the application copies the message', fu
     'none expected' => ['orders:inner marker', 'No arguments expected for "orders:inner" command, got "'],
     'one too many' => ['orders:show 7 marker', 'Too many arguments to "orders:show" command, expected arguments "'],
 ]);
+
+it('keeps to a failed command while its failure is reported', function (): void {
+    Artisan::command('orders:notify', fn () => DB::select('select 1'));
+    Artisan::command('orders:export', fn () => throw new DomainException('Out of stock'));
+    app(ExceptionHandler::class)->reportable(function (DomainException $exception): void {
+        Artisan::call('orders:notify');
+    });
+
+    $this->kernel->handle(new StringInput('orders:export'), new BufferedOutput);
+
+    $records = records($this->directory);
+
+    expect(array_column($records, 'type'))->toBe(['command', 'exception', 'log'])
+        ->and(array_unique(array_column($records, 'execution_id')))->toHaveCount(1);
+});
+
+it('records the next command of a process after one that failed', function (): void {
+    // Neither command reports anything, so nothing says that the first is really over.
+    Artisan::command('orders:export', fn () => 1);
+    Artisan::command('orders:import', fn () => 0);
+
+    $this->kernel->handle(new StringInput('orders:export'), new BufferedOutput);
+    $this->kernel->handle(new StringInput('orders:import'), new BufferedOutput);
+
+    expect(array_column(recordsOf($this->directory, 'command'), 'outcome', 'name'))
+        ->toBe(['orders:export' => 'failed', 'orders:import' => 'successful']);
+});
 
 it('writes records while a long command still runs', function (): void {
     $base = consoleApplication($this->directory);

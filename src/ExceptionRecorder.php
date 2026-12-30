@@ -46,6 +46,17 @@ final class ExceptionRecorder
     ) {}
 
     /**
+     * Whether the caller is part of what an exception handler does to report an exception.
+     */
+    public static function isReporting(): bool
+    {
+        return array_any(
+            debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS),
+            fn (array $frame): bool => $frame['function'] === 'report' && is_a($frame['class'] ?? '', ExceptionHandler::class, true),
+        );
+    }
+
+    /**
      * What an exception handler calls for each exception that it reports. It returns nothing, so that reporting continues.
      *
      * One handler may have several of these, and an application may report an exception more than once. When another
