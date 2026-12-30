@@ -95,10 +95,14 @@ final class Recorder
     /** Adds the records of what runs within the execution then. */
     private ?Closure $interrupted = null;
 
+    /** Empty until it is needed. */
     private string $traceId = '';
 
-    /** Empty when nothing of the execution is recorded. */
+    /** Empty until it is needed. */
     private string $executionId = '';
+
+    /** Whether the execution is recorded. */
+    private bool $isChosen = false;
 
     /** @var array<int, string|array{0: RecordEncoder, ...}> The records that wait to be written: lines, and records that are not encoded yet */
     private array $waiting = [];
@@ -205,13 +209,16 @@ final class Recorder
         $this->type = $type;
         $this->name = $name;
         $this->ended = $ended;
-        $this->traceId = $traceId ?? Uuid::uuid7()->toString();
+        $this->traceId = $traceId ?? '';
+        $this->executionId = $executionId ?? '';
+        $this->isChosen = $this->isChosen($type);
+        $this->state = $this->isChosen ? self::RECORDING : self::SAMPLED_OUT;
 
-        if ($this->isChosen($type)) {
-            $this->executionId = $executionId ?? Uuid::uuid7()->toString();
-            $this->state = self::RECORDING;
-        } else {
-            $this->state = self::SAMPLED_OUT;
+        if ($type !== self::REQUEST) {
+            // The process may fork, and both sides must then have the same ids. Those of a request are made when they
+            // are needed, which is mostly after the response.
+            $this->currentTraceId();
+            $this->currentExecutionId();
         }
     }
 
@@ -253,7 +260,7 @@ final class Recorder
         }
 
         return $this->isEnding()
-            ? $this->executionId !== ''
+            ? $this->isChosen
             : $this->isRunning() && $this->state === self::RECORDING;
     }
 
@@ -262,7 +269,7 @@ final class Recorder
      */
     public function traceId(): ?string
     {
-        return $this->isRunning() ? $this->traceId : null;
+        return $this->isRunning() ? $this->currentTraceId() : null;
     }
 
     /**
@@ -270,7 +277,7 @@ final class Recorder
      */
     public function executionId(): ?string
     {
-        return $this->isRunning() && $this->executionId !== '' ? $this->executionId : null;
+        return $this->isRunning() && $this->isChosen ? $this->currentExecutionId() : null;
     }
 
     /**
@@ -353,7 +360,7 @@ final class Recorder
         // This runs for every record, so the usual case takes one comparison.
         if ($this->state !== self::RECORDING) {
             if ($type === 'exception' && $this->isEnding()) {
-                $this->writeLate(self::line($type, $timestamp, $this->traceId, $this->executionId, $fields));
+                $this->writeLate(self::line($type, $timestamp, $this->currentTraceId(), $this->currentExecutionId(), $fields));
             }
 
             if (! $this->isRunning() || $this->state !== self::RECORDING) {
@@ -361,7 +368,7 @@ final class Recorder
             }
         }
 
-        $line = self::line($type, $timestamp, $this->traceId, $this->executionId, $fields);
+        $line = self::line($type, $timestamp, $this->currentTraceId(), $this->currentExecutionId(), $fields);
         $this->keep($line, strlen($line));
     }
 
@@ -378,7 +385,7 @@ final class Recorder
     {
         if ($this->state !== self::RECORDING) {
             if ($isTakenLate && $this->isEnding()) {
-                $this->writeLate(is_string($record) ? $record : $record[0]->line($record, $this->traceId, $this->executionId));
+                $this->writeLate(is_string($record) ? $record : $record[0]->line($record, $this->currentTraceId(), $this->currentExecutionId()));
             }
 
             return;
@@ -387,7 +394,7 @@ final class Recorder
         if (is_string($record)) {
             $this->keepLine($record);
         } elseif ($bytes > self::MAX_WAITING_BYTES) {
-            $record = $record[0]->line($record, $this->traceId, $this->executionId);
+            $record = $record[0]->line($record, $this->currentTraceId(), $this->currentExecutionId());
             $bytes = strlen($record);
             $this->keepLine($record);
         } else {
@@ -532,6 +539,7 @@ final class Recorder
         $this->ended = null;
         $this->traceId = '';
         $this->executionId = '';
+        $this->isChosen = false;
         $this->waiting = [];
         $this->count = 0;
         $this->bytes = 0;
@@ -548,6 +556,16 @@ final class Recorder
         $rate = $this->rates[$type] ?? 1.0;
 
         return $rate >= 1.0 || $rate > 0.0 && random_int(1, self::RATE_STEPS) <= $rate * self::RATE_STEPS;
+    }
+
+    private function currentTraceId(): string
+    {
+        return $this->traceId === '' ? $this->traceId = Uuid::uuid7()->toString() : $this->traceId;
+    }
+
+    private function currentExecutionId(): string
+    {
+        return $this->executionId === '' ? $this->executionId = Uuid::uuid7()->toString() : $this->executionId;
     }
 
     /**
@@ -641,7 +659,7 @@ final class Recorder
     private function encoded(array $record): string
     {
         try {
-            return $record[0]->line($record, $this->traceId, $this->executionId);
+            return $record[0]->line($record, $this->currentTraceId(), $this->currentExecutionId());
         } catch (Throwable $fault) {
             $this->faults->report($fault);
 

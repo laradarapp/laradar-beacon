@@ -221,6 +221,22 @@ it('keeps chunks to a megabyte when their text grows as it is encoded', function
         ->toBe(array_map(fn (int $query): string => str_repeat("\x01", 1000).$query, range(1, 400)));
 });
 
+it('gives a process that a command forks the ids of the command', function (): void {
+    $recorder = separateRecorder($this->app, $this->directory);
+    $recorder->start('command', 'import', null);
+    $process = pcntl_fork();
+
+    if ($process === 0) {
+        file_put_contents("{$this->directory}/ids", "{$recorder->traceId()} {$recorder->executionId()}");
+        // An ordinary end would run what the tests do at theirs.
+        posix_kill(getmypid(), SIGKILL);
+    }
+
+    pcntl_waitpid($process, $status);
+
+    expect(file_get_contents("{$this->directory}/ids"))->toBe("{$recorder->traceId()} {$recorder->executionId()}");
+})->skip(! function_exists('pcntl_fork'), 'Needs the extension pcntl.');
+
 it('writes the others when one that waits cannot be encoded', function (): void {
     $recorder = separateRecorder($this->app, $this->directory);
     $encoder = new class implements RecordEncoder
