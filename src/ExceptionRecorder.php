@@ -12,6 +12,7 @@ use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Foundation\Bootstrap\HandleExceptions;
 use Illuminate\Queue\Worker;
 use Illuminate\Routing\Pipeline;
+use Psr\Log\LoggerInterface;
 use stdClass;
 use Throwable;
 use WeakReference;
@@ -54,6 +55,30 @@ final class ExceptionRecorder
             debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS),
             fn (array $frame): bool => $frame['function'] === 'report' && is_a($frame['class'] ?? '', ExceptionHandler::class, true),
         );
+    }
+
+    /**
+     * Whether the log line that is being written is the one that ends the report of an exception. The application's own
+     * callbacks come before it, and may write lines and report other exceptions themselves.
+     */
+    public static function isLastLine(): bool
+    {
+        $isLogger = false;
+        $lines = 0;
+        $reports = 0;
+
+        foreach (debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS) as $frame) {
+            $class = $frame['class'] ?? '';
+
+            if ($frame['function'] === 'reportThrowable' && is_a($class, ExceptionHandler::class, true)) {
+                $reports++;
+                $lines += (int) $isLogger;
+            }
+
+            $isLogger = is_a($class, LoggerInterface::class, true);
+        }
+
+        return $reports === 1 && $lines === 1;
     }
 
     /**

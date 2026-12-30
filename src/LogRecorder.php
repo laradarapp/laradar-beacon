@@ -40,6 +40,7 @@ final readonly class LogRecorder
         private FaultLog $faults,
         private Redactor $redactor,
         mixed $minimumLevel,
+        private bool $isIgnored = false,
     ) {
         $minimum = is_string($minimumLevel) ? array_search(strtolower(trim($minimumLevel)), self::LEVELS, true) : false;
 
@@ -47,6 +48,22 @@ final readonly class LogRecorder
     }
 
     public function messageLogged(MessageLogged $event): void
+    {
+        if (! $this->isIgnored) {
+            $this->record($event);
+        }
+
+        try {
+            // Whatever comes next belongs to something else, such as the condition of the next scheduled task.
+            if ($this->recorder->isEnding() && ExceptionRecorder::isLastLine()) {
+                $this->recorder->closeEnded();
+            }
+        } catch (Throwable $fault) {
+            $this->faults->report($fault);
+        }
+    }
+
+    private function record(MessageLogged $event): void
     {
         try {
             $message = (string) $event->message;

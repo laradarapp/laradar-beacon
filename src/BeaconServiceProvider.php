@@ -153,14 +153,14 @@ final class BeaconServiceProvider extends ServiceProvider
             $events->listen(NotificationSent::class, $notifications->notificationSent(...));
         }
 
-        if (! in_array('log', $ignored, true)) {
-            $events->listen(MessageLogged::class, (new LogRecorder(
-                $recorder,
-                $faults,
-                $redactor,
-                config('laradar-beacon.log_level'),
-            ))->messageLogged(...));
-        }
+        // Also when they are ignored, because one of them ends the report of an exception.
+        $events->listen(MessageLogged::class, (new LogRecorder(
+            $recorder,
+            $faults,
+            $redactor,
+            config('laradar-beacon.log_level'),
+            isIgnored: in_array('log', $ignored, true),
+        ))->messageLogged(...));
 
         $exceptions = in_array('exception', $ignored, true) ? null : new ExceptionRecorder($recorder, $faults, $user);
 

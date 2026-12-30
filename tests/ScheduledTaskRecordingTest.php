@@ -2,8 +2,10 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schedule;
 use Laradar\Beacon\CommandName;
 use Symfony\Component\Console\Input\StringInput;
@@ -135,6 +137,40 @@ it('records a task that a fatal error ends', function (): void {
         ->and($records[2])->toMatchArray(['name' => 'stock:check', 'outcome' => 'failed'])
         ->and(array_unique(array_column($records, 'execution_id')))->toHaveCount(1);
 });
+
+it('takes nothing for a failed task once its failure was logged', function (array $settings): void {
+    $this->restartBeacon($settings);
+    config(['cache.default' => 'array']);
+    useDatabase();
+    $kernel = useConsoleKernel();
+    app(ExceptionHandler::class)->reportable(function (DomainException $exception): void {
+        // Neither of these ends the report.
+        Log::warning('About to tell somebody', ['exception' => $exception]);
+        report(new LogicException('Nobody is there'));
+    });
+    Schedule::call(fn () => throw new DomainException('Out of stock'))->everyMinute()->name('first');
+    Schedule::call(fn () => null)->everyMinute()->name('second')->when(function (): bool {
+        Log::error('From the filter');
+        report(new LogicException('From the filter'));
+
+        return true;
+    });
+
+    $kernel->handle(new StringInput('schedule:run'), new BufferedOutput);
+
+    $isLogged = ! isset($settings['ignore']);
+    $first = recordsOf($this->directory, 'scheduled_task')[0];
+
+    expect(array_column(recordsOf($this->directory, 'exception'), 'message'))->toBe(['Out of stock', 'Nobody is there'])
+        ->and(array_column(recordsOf($this->directory, 'log'), 'message'))
+        ->toBe($isLogged ? ['About to tell somebody', 'Nobody is there', 'Out of stock'] : [])
+        ->and(array_unique(array_column([...recordsOf($this->directory, 'exception'), ...recordsOf($this->directory, 'log')], 'execution_id')))
+        ->toBe([$first['execution_id']])
+        ->and(recordsOf($this->directory, 'scheduled_task'))->toHaveCount(2);
+})->with([
+    'logged' => [[]],
+    'without log lines' => [['ignore' => 'log']],
+]);
 
 it('records tasks that another execution runs as part of it', function (): void {
     $this->restartBeacon([]);
