@@ -165,6 +165,14 @@ final class Recorder
     }
 
     /**
+     * The trace of the current execution, for the work it causes elsewhere. Null when nothing runs.
+     */
+    public function traceId(): ?string
+    {
+        return $this->isRunning() ? $this->traceId : null;
+    }
+
+    /**
      * The type of the current execution's own record.
      */
     public function type(): string

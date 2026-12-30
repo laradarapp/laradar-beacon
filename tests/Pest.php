@@ -2,8 +2,10 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Filesystem\Filesystem;
 use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Facades\Schema;
 use Laradar\Beacon\Redactor;
 use Laradar\Beacon\SpoolUsage;
 use Laradar\Beacon\SpoolWriter;
@@ -96,6 +98,34 @@ function specifiedTypes(string $type): array
 function useDatabase(): void
 {
     config(['database.default' => 'memory', 'database.connections.memory' => ['driver' => 'sqlite', 'database' => ':memory:']]);
+}
+
+/**
+ * The same, and queue jobs in it.
+ */
+function useDatabaseQueue(): void
+{
+    useDatabase();
+    config(['queue.default' => 'database', 'queue.connections.database.connection' => null, 'queue.failed.database' => 'memory']);
+
+    Schema::create('jobs', function (Blueprint $table): void {
+        $table->id();
+        $table->string('queue');
+        $table->longText('payload');
+        $table->unsignedInteger('attempts');
+        $table->unsignedInteger('reserved_at')->nullable();
+        $table->unsignedInteger('available_at');
+        $table->unsignedInteger('created_at');
+    });
+    Schema::create('failed_jobs', function (Blueprint $table): void {
+        $table->id();
+        $table->string('uuid')->unique();
+        $table->text('connection');
+        $table->text('queue');
+        $table->longText('payload');
+        $table->longText('exception');
+        $table->timestamp('failed_at')->useCurrent();
+    });
 }
 
 /**

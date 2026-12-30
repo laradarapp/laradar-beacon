@@ -13,6 +13,7 @@ use Illuminate\Foundation\Exceptions\Handler as ExceptionHandler;
 use Illuminate\Foundation\Http\Events\RequestHandled;
 use Illuminate\Foundation\Http\Kernel;
 use Illuminate\Http\Client\Factory as HttpFactory;
+use Illuminate\Log\Context\Events\ContextDehydrating;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Arr;
 use Illuminate\Support\ServiceProvider;
@@ -78,6 +79,8 @@ final class BeaconServiceProvider extends ServiceProvider
                 $this->recordRequests($events, $kernel, new RequestRecorder($kernel, $recorder, $user, isIgnored: in_array('request', $ignored, true)), $recorder);
             }
         });
+
+        $events->listen(ContextDehydrating::class, (new TraceContext($recorder, $faults))->contextLeaving(...));
 
         if (! in_array('query', $ignored, true)) {
             $events->listen(QueryExecuted::class, (new QueryRecorder($recorder, $faults))->queryExecuted(...));
