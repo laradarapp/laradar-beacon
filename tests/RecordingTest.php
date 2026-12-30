@@ -7,6 +7,7 @@ use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Http\Events\RequestHandled;
 use Illuminate\Http\Request;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Routing\CompiledRouteCollection;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -220,6 +221,52 @@ it('keeps chunks to a megabyte when their text grows as it is encoded', function
         ->and(array_column(recordsOf($this->directory, 'query'), 'sql'))
         ->toBe(array_map(fn (int $query): string => str_repeat("\x01", 1000).$query, range(1, 400)));
 });
+
+it('keeps chunks to a megabyte and one record whatever they hold', function (Closure $report): void {
+    useDatabase();
+    Route::get('/report', function () use ($report): string {
+        $report();
+
+        return 'report';
+    });
+
+    $this->get('/report')->assertOk();
+
+    // Without its last record, no chunk has reached the limit.
+    $withoutLast = array_map(function (string $path): int {
+        $lines = file($path);
+
+        return filesize($path) - strlen((string) end($lines));
+    }, glob("{$this->directory}/spool/ready/*"));
+
+    expect($withoutLast)->not->toBeEmpty()
+        ->each->toBeLessThan(1024 ** 2)
+        ->and(records($this->directory))->toHaveCount(500);
+})->with([
+    'queries that grow, then large ones' => [function (): void {
+        raiseQueries(168, str_repeat("\x01", 1000));
+        raiseQueries(331, str_repeat('?', 32_768));
+    }],
+    'small log lines, then large queries' => [function (): void {
+        for ($line = 1; $line <= 440; $line++) {
+            event(new MessageLogged('info', 'x', ['a' => str_repeat('y', 490)]));
+        }
+
+        raiseQueries(59, str_repeat('?', 32_768));
+    }],
+    'both in turn' => [function (): void {
+        for ($turn = 1; $turn <= 49; $turn++) {
+            raiseQueries(9, str_repeat("\x01", 1000));
+            raiseQueries(1, str_repeat('?', 32_768));
+        }
+
+        raiseQueries(9, 'select 1');
+    }],
+    'large ones, then queries that grow' => [function (): void {
+        raiseQueries(31, str_repeat('?', 32_768));
+        raiseQueries(468, str_repeat("\x01", 1000));
+    }],
+]);
 
 it('gives a process that a command forks the ids of the command', function (): void {
     $recorder = separateRecorder($this->app, $this->directory);
@@ -620,6 +667,16 @@ it('records a request that a fatal error ends while the package reads', function
 
     expect(recordsOf("{$this->directory}/separate", 'request')[0]['status'])->toBe(500);
 });
+
+/**
+ * Let the application's connection report the same query so many times.
+ */
+function raiseQueries(int $count, string $sql): void
+{
+    for ($query = 1; $query <= $count; $query++) {
+        event(new QueryExecuted($sql, [], 1.0, DB::connection()));
+    }
+}
 
 /**
  * A recorder for records of the test's own choice, beside the package's, with its spool under separate/.

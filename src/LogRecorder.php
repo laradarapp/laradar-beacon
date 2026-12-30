@@ -110,13 +110,14 @@ final readonly class LogRecorder implements RecordEncoder
 
             $time = microtime(true);
             $name = $this->recorder->name();
-            $context = Text::renamesJobs() ? null : $this->redactor->copyPlain($event->context);
+            $bytes = 0;
+            $context = Text::renamesJobs() ? null : $this->redactor->copyPlain($event->context, bytes: $bytes);
 
             if ($context !== null) {
                 // Whatever is secret is removed when the line is made.
                 $this->recorder->keep(
                     [$this, $time, (string) $event->level, $message, $context, null, $name],
-                    strlen($message) + strlen($name),
+                    strlen($message) + $bytes + strlen($name),
                     isTakenLate: true,
                 );
 

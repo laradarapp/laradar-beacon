@@ -578,13 +578,14 @@ final class Recorder
     }
 
     /**
-     * Lines that follow each other are one text, so that putting a chunk together takes no second copy of them.
+     * Lines that follow each other are one text, so that putting a chunk together takes no second copy of them. One text
+     * is never more than fits into a chunk.
      */
     private function keepLine(string $line): void
     {
         $last = array_key_last($this->waiting);
 
-        if ($last !== null && is_string($this->waiting[$last])) {
+        if ($last !== null && is_string($this->waiting[$last]) && strlen($this->waiting[$last]) < self::MAX_BYTES) {
             $this->waiting[$last] .= $line;
         } else {
             $this->waiting[] = $line;
@@ -592,7 +593,8 @@ final class Recorder
     }
 
     /**
-     * Write what waits, as one chunk unless encoding made it too large for that.
+     * Write what waits, as one chunk unless it is too large for that. Only the length of the lines themselves decides
+     * this: a chunk is full at 1 MB, and the record that fills it is the last one in it.
      *
      * Each part is let go before it is written, so that a failure loses it but never repeats it. Until then its records
      * stay where they are: encoding them may be what uses up the memory, and they are then written after that error.
@@ -618,28 +620,36 @@ final class Recorder
 
         for ($number = $first; $number <= $last; $number++) {
             $record = $this->waiting[$number] ?? '';
-            $lines .= is_string($record) ? $record : $this->encoded($record);
+            $text = is_string($record) ? $record : $this->encoded($record);
 
             // A signal may have come in between, and its handler has then written them all.
             if ($this->writes !== $write) {
                 return;
             }
 
+            // A text may be many lines, and then has a chunk of its own when it does not fit into this one.
+            if (is_string($record) && $lines !== '' && strlen($lines) + strlen($text) > $maxBytes) {
+                $this->letGo($first, $number - 1);
+                $first = $number;
+                $this->store($lines);
+                $lines = '';
+
+                if ($this->writes !== $write) {
+                    return;
+                }
+            }
+
+            $lines .= $text;
+
             if ($number < $last && strlen($lines) < $maxBytes) {
                 continue;
             }
 
-            // One by one, because a copy of the list would take memory.
-            for (; $first <= $number; $first++) {
-                unset($this->waiting[$first]);
-            }
-
+            $this->letGo($first, $number);
+            $first = $number + 1;
             $part = $lines;
             $lines = '';
-
-            if ($part !== '') {
-                $this->attempt(fn () => $this->spool->write($part));
-            }
+            $this->store($part);
         }
 
         if ($this->waiting === []) {
@@ -649,6 +659,23 @@ final class Recorder
 
         $this->count = 0;
         $this->bytes = 0;
+    }
+
+    /**
+     * Forget the records with these numbers. One by one, because a copy of the list would take memory.
+     */
+    private function letGo(int $first, int $last): void
+    {
+        for ($number = $first; $number <= $last; $number++) {
+            unset($this->waiting[$number]);
+        }
+    }
+
+    private function store(string $lines): void
+    {
+        if ($lines !== '') {
+            $this->attempt(fn () => $this->spool->write($lines));
+        }
     }
 
     /**
