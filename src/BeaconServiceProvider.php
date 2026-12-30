@@ -16,7 +16,6 @@ use Illuminate\Contracts\Debug\ExceptionHandler as ExceptionHandlerContract;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Contracts\Http\Kernel as KernelContract;
 use Illuminate\Database\Events\QueryExecuted;
-use Illuminate\Foundation\Exceptions\Handler as ExceptionHandler;
 use Illuminate\Foundation\Http\Events\RequestHandled;
 use Illuminate\Foundation\Http\Kernel;
 use Illuminate\Http\Client\Factory as HttpFactory;
@@ -39,6 +38,7 @@ use Illuminate\Queue\Events\Looping;
 use Illuminate\Queue\Events\WorkerStopping;
 use Illuminate\Support\Arr;
 use Illuminate\Support\ServiceProvider;
+use RuntimeException;
 use Symfony\Component\ErrorHandler\Error\FatalError;
 use Throwable;
 
@@ -161,15 +161,23 @@ final class BeaconServiceProvider extends ServiceProvider
             ))->messageLogged(...));
         }
 
-        $this->whenResolved(ExceptionHandlerContract::class, function (ExceptionHandlerContract $handler) use ($recorder, $faults, $user, $ignored): void {
-            if (! $handler instanceof ExceptionHandler) {
+        $exceptions = in_array('exception', $ignored, true) ? null : new ExceptionRecorder($recorder, $faults, $user);
+
+        // Another package may have wrapped the handler, as Collision does in the console. The wrapper passes this on to
+        // the handler within, which may then have several of these listeners.
+        $this->whenResolved(ExceptionHandlerContract::class, function (object $handler) use ($recorder, $faults, $exceptions): void {
+            $reportable = [$handler, 'reportable'];
+
+            if (! is_callable($reportable)) {
+                $faults->report(new RuntimeException('The exception handler of the application does not say what it reports.'));
+
                 return;
             }
 
-            $handler->reportable(fn (FatalError $error) => $recorder->fatalErrorReported());
+            $reportable(fn (FatalError $error) => $recorder->fatalErrorReported());
 
-            if (! in_array('exception', $ignored, true)) {
-                $handler->reportable((new ExceptionRecorder($recorder, $faults, $user))->exceptionReported(...));
+            if ($exceptions instanceof ExceptionRecorder) {
+                $reportable($exceptions->listener());
             }
         });
 

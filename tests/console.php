@@ -14,6 +14,7 @@ use Illuminate\Console\Command;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Auth\User;
+use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Queue\Worker;
 use Illuminate\Support\Facades\Artisan;
@@ -23,7 +24,9 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schedule;
 use Laradar\Beacon\BeaconServiceProvider;
+use NunoMaduro\Collision\Adapters\Laravel\CollisionServiceProvider;
 use Symfony\Component\Console\Input\ArgvInput;
+use Symfony\Component\ErrorHandler\Error\FatalError;
 
 require __DIR__.'/../vendor/autoload.php';
 require __DIR__.'/functions.php';
@@ -46,6 +49,7 @@ final class ConsoleJob implements ShouldQueue
             'sleeps' => sleep(10),
             'sleeps within' => dispatch_sync(new self('sleeps')),
             'exhausts' => exhaust(),
+            'refuses' => throw new DomainException('Out of stock'),
             'exhausts within' => dispatch_sync(new self('exhausts')),
             default => Log::info($this->does),
         };
@@ -68,10 +72,17 @@ function exhaust(): void
 }
 
 $app = Application::configure(dirname($_SERVER['SCRIPT_FILENAME']))
-    ->withProviders([BeaconServiceProvider::class])
+    ->withProviders(getenv('COLLISION') ? [BeaconServiceProvider::class, CollisionServiceProvider::class] : [BeaconServiceProvider::class])
     ->withCommands([SyncStock::class])
     ->withMiddleware()
-    ->withExceptions()
+    ->withExceptions(function (Exceptions $exceptions): void {
+        // As a reporting service might do. It replaces what error_get_last() returns.
+        $exceptions->report(function (FatalError $error): void {
+            if (getenv('WARN_WHEN_REPORTING')) {
+                @file_get_contents('/missing');
+            }
+        });
+    })
     ->create();
 
 $app->booted(function (): void {
@@ -103,6 +114,8 @@ $app->booted(function (): void {
         }
     });
 
+    Artisan::command('orders:refuse', fn () => throw new DomainException('Out of stock'));
+
     Artisan::command('orders:exhaust', function (): void {
         DB::select('select 1');
         exhaust();
@@ -128,6 +141,8 @@ $app->booted(function (): void {
         Schedule::command('orders:fail')->everyMinute()->runInBackground();
         Schedule::command('orders:export')->everyMinute()->runInBackground();
         Schedule::command('orders:export')->everyMinute()->runInBackground();
+    } elseif (getenv('SCHEDULE') === 'refuses') {
+        Schedule::call(fn () => throw new DomainException('Out of stock'))->everyMinute();
     } elseif (getenv('SCHEDULE') === 'fatal') {
         Schedule::call(exhaust(...))->everyMinute()->name('stock:check');
     }

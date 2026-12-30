@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Laradar\Beacon;
 
+use Closure;
 use Illuminate\Console\Scheduling\ScheduleRunCommand;
 use Illuminate\Contracts\Console\Kernel as ConsoleKernel;
 use Illuminate\Contracts\Debug\ExceptionHandler;
@@ -11,12 +12,14 @@ use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Foundation\Bootstrap\HandleExceptions;
 use Illuminate\Queue\Worker;
 use Illuminate\Routing\Pipeline;
+use stdClass;
 use Throwable;
+use WeakReference;
 
 /**
  * Records each exception that the application reports.
  */
-final readonly class ExceptionRecorder
+final class ExceptionRecorder
 {
     public const int MAX_MESSAGE_BYTES = 8192;
 
@@ -30,16 +33,42 @@ final readonly class ExceptionRecorder
         ScheduleRunCommand::class, HandleExceptions::class,
     ];
 
+    /** @var WeakReference<Throwable>|null The last exception that was reported */
+    private ?WeakReference $reported = null;
+
+    /** Who got it first. */
+    private ?stdClass $listener = null;
+
     public function __construct(
-        private Recorder $recorder,
-        private FaultLog $faults,
-        private UserRecorder $user,
+        private readonly Recorder $recorder,
+        private readonly FaultLog $faults,
+        private readonly UserRecorder $user,
     ) {}
 
     /**
-     * Called by the exception handler. Returns nothing, so that reporting continues.
+     * What an exception handler calls for each exception that it reports. It returns nothing, so that reporting continues.
+     *
+     * One handler may have several of these, and an application may report an exception more than once. When another
+     * listener than the last one gets the same exception, it is still the same report.
+     *
+     * @return Closure(Throwable): void
      */
-    public function exceptionReported(Throwable $exception): void
+    public function listener(): Closure
+    {
+        $listener = new stdClass;
+
+        return function (Throwable $exception) use ($listener): void {
+            if ($this->reported?->get() === $exception && $this->listener !== $listener) {
+                return;
+            }
+
+            $this->reported = WeakReference::create($exception);
+            $this->listener = $listener;
+            $this->exceptionReported($exception);
+        };
+    }
+
+    private function exceptionReported(Throwable $exception): void
     {
         try {
             if (! $this->recorder->isRecording()) {
