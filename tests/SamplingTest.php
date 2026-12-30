@@ -2,10 +2,13 @@
 
 declare(strict_types=1);
 
+use Illuminate\Auth\GenericUser;
 use Illuminate\Console\Events\ScheduledBackgroundTaskFinished;
-use Illuminate\Foundation\Bus\Dispatchable;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Queue\WorkerOptions;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -18,9 +21,9 @@ use Laradar\Beacon\Redactor;
 use Symfony\Component\Console\Input\StringInput;
 use Symfony\Component\Console\Output\BufferedOutput;
 
-final class SampledJob
+final class SampledJob implements ShouldQueue
 {
-    use Dispatchable;
+    use Queueable;
 
     public function handle(): void
     {
@@ -123,6 +126,33 @@ it('does not start anew when reporting a sampled-out job runs another', function
     $kernel->handle(new StringInput('orders:export'), new BufferedOutput);
 
     expect("{$this->directory}/spool")->not->toBeDirectory();
+});
+
+it('does not read the user of what is sampled out', function (): void {
+    $this->restartBeacon(['sample_requests' => 0]);
+    $isRead = false;
+    Route::get('/hello', function () use (&$isRead): string {
+        Auth::setUser(new class(['id' => 1207], $isRead) extends GenericUser
+        {
+            public function __construct(array $attributes, private bool &$isRead)
+            {
+                parent::__construct($attributes);
+            }
+
+            public function getAuthIdentifier(): int
+            {
+                $this->isRead = true;
+
+                return 1207;
+            }
+        });
+
+        return 'hello';
+    });
+
+    $this->get('/hello')->assertOk();
+
+    expect($isRead)->toBeFalse();
 });
 
 it('passes on the trace of a request that is sampled out', function (): void {

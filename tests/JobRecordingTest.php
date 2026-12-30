@@ -9,6 +9,8 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Auth\User;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Queue\Events\JobAttempted;
+use Illuminate\Queue\Events\JobFailed;
+use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Queue\Events\JobTimedOut;
 use Illuminate\Queue\MaxAttemptsExceededException;
 use Illuminate\Queue\WorkerOptions;
@@ -159,6 +161,21 @@ it('records an attempt whose alarm goes off while the package reads the user', f
 
     expect(array_column(recordsOf($this->directory, 'job_attempt'), 'outcome'))->toBe(['released'])
         ->and(recordsOf($this->directory, 'user')[0]['id'])->toBe('1207');
+});
+
+it('keeps to the first outcome that is announced', function (): void {
+    dispatch(new RecordedJob(fn (RecordedJob $job) => $job->release()));
+    // Laravel then fails the job, although it released itself.
+    Event::listen(JobProcessed::class, fn () => throw new DomainException('Out of stock'));
+    $hasFailed = false;
+    Event::listen(JobFailed::class, function () use (&$hasFailed): void {
+        $hasFailed = true;
+    });
+
+    runNextJob(maxTries: 1);
+
+    expect(array_column(recordsOf($this->directory, 'job_attempt'), 'outcome'))->toBe(['released'])
+        ->and($hasFailed)->toBeTrue();
 });
 
 it('takes nothing for a failed job once the worker has moved on', function (): void {

@@ -62,6 +62,17 @@ it('keeps the trace id out of the log of the application', function (): void {
         ->not->toContain(recordsOf($this->directory, 'request')[0]['trace_id']);
 });
 
+it('does not pass on which background task this process announces', function (): void {
+    Context::addHidden('laradar_task', '01981d3a-5b2c-7e10-8f6a-3c9d2e4b7a51');
+    Route::get('/order', fn () => Queue::push('SendReceipt') ? 'ordered' : 'not ordered');
+
+    $this->get('/order')->assertOk();
+
+    $payload = json_decode(DB::table('jobs')->value('payload'), true);
+
+    expect($payload['illuminate:log:context']['hidden'])->toHaveKey('laradar_trace_id')->not->toHaveKey('laradar_task');
+});
+
 it('takes over nothing but an id', function (mixed $received, bool $isTaken): void {
     $faults = new FaultLog("{$this->directory}/spool");
     $trace = new TraceContext(new Recorder(spoolWriter("{$this->directory}/spool"), $faults, new Redactor), $faults);

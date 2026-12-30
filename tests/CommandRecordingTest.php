@@ -234,3 +234,24 @@ it('records a command that a fatal error ends', function (): void {
         ->and($records[3])->toMatchArray(['name' => 'orders:exhaust', 'outcome' => 'failed'])
         ->and(array_unique(array_column($records, 'execution_id')))->toHaveCount(1);
 });
+
+it('measures the spool while a long command runs', function (): void {
+    $this->restartBeacon([]);
+    useDatabase();
+    $kernel = useConsoleKernel();
+    $isMeasured = [];
+    Artisan::command('orders:import', function () use (&$isMeasured): void {
+        foreach ([499, 1] as $queries) {
+            for ($query = 0; $query < $queries; $query++) {
+                DB::select('select 1');
+            }
+
+            $isMeasured[] = file_exists(config('laradar-beacon.spool').'/usage');
+        }
+    });
+
+    $kernel->handle(new StringInput('orders:import'), new BufferedOutput);
+
+    // Nobody waits for a response, and it may run for days while the watcher is away.
+    expect($isMeasured)->toBe([false, true]);
+});

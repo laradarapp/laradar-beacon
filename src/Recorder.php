@@ -438,7 +438,7 @@ final class Recorder
      */
     private function addLate(string $type, int $timestamp, array|string $fields): void
     {
-        if ($this->executionId !== '' && in_array($type, self::LATE_TYPES, true)) {
+        if (in_array($type, self::LATE_TYPES, true)) {
             $this->lines = self::line($type, $timestamp, $this->traceId, $this->executionId, $fields);
             $this->write(mayMeasure: true);
         }

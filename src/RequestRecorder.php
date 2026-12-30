@@ -123,7 +123,7 @@ final class RequestRecorder
     private function add(Carbon $startedAt, Carbon $endedAt, Request $request, int $status): void
     {
         // A fatal error after the response leads here twice. The first time knew the real status.
-        if ($this->isIgnored || $this->isRecorded) {
+        if ($this->isIgnored || $this->isRecorded || ! $this->recorder->isRecording()) {
             return;
         }
 

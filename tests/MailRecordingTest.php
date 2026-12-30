@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Mail\Events\MessageSending;
+use Illuminate\Mail\Events\MessageSent;
 use Illuminate\Mail\Mailable;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
@@ -116,6 +117,20 @@ it('records nothing of a message that was not sent', function (): void {
     expect($mail)->toHaveCount(1)
         // Not from the start of those before it.
         ->and($mail[0]['duration'])->toBeLessThan(2_000_000);
+});
+
+it('records nothing of a message whose start it did not see', function (): void {
+    // As when an earlier listener answers, after which Laravel asks no others.
+    Route::get('/orders', function (): void {
+        $sent = Mail::raw('A message.', fn ($message) => $message->to('zoe@example.com'));
+
+        event(new MessageSent($sent, ['message' => new stdClass]));
+    });
+
+    $this->get('/orders')->assertOk();
+
+    expect(recordsOf($this->directory, 'mail'))->toHaveCount(1)
+        ->and($this->logLines())->toBe([]);
 });
 
 it('records no mail when that is ignored', function (): void {
