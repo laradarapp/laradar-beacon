@@ -371,6 +371,9 @@ final class Recorder
     {
         $this->endedFatally = true;
 
+        // What was freed can then be used for values of any size. The memory may have run out.
+        gc_mem_caches();
+
         // The error may have come while the package was reading, and must be recorded all the same.
         $this->stopReading();
     }

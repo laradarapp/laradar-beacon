@@ -24,6 +24,13 @@ it('records a request that ends in a fatal error', function (string $uri, string
     'out of memory little by little' => ['/out-of-memory/little-by-little', '/out-of-memory/{item}', 'Allowed memory size'],
 ]);
 
+it('records a request that ran out of memory whatever took it', function (int $bytes): void {
+    endFatally($this->directory, "/small-pieces/{$bytes}");
+    rename("{$this->directory}/application/storage/laradar", "{$this->directory}/spool");
+
+    expect(array_column(records($this->directory), 'type'))->toBe(['query', 'exception', 'log', 'request']);
+})->with([44, 91, 274, 575, 1207, 2537]);
+
 it('runs no code of the application to read the user', function (string $attribute, string $name): void {
     endFatally($this->directory, '/declared-twice/7', environment: [
         'SIGNED_IN' => 'resolved',

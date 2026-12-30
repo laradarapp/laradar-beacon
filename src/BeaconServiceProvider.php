@@ -16,6 +16,7 @@ use Illuminate\Contracts\Debug\ExceptionHandler as ExceptionHandlerContract;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Contracts\Http\Kernel as KernelContract;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Foundation\Bootstrap\HandleExceptions;
 use Illuminate\Foundation\Http\Events\RequestHandled;
 use Illuminate\Foundation\Http\Kernel;
 use Illuminate\Http\Client\Factory as HttpFactory;
@@ -48,6 +49,12 @@ final class BeaconServiceProvider extends ServiceProvider
      * Named as text, because Octane is not a dependency of the package.
      */
     private const string OCTANE_REQUEST_RECEIVED = 'Laravel\Octane\Events\RequestReceived';
+
+    /**
+     * Laravel sets 32 KB aside for reporting that the memory ran out. Its report often needs more, and when that
+     * fails too, the process ends before the package can write what it holds.
+     */
+    private const int RESERVED_BYTES = 512 * 1024;
 
     public function register(): void
     {
@@ -84,10 +91,22 @@ final class BeaconServiceProvider extends ServiceProvider
     }
 
     /**
+     * Set aside more of the memory that Laravel lets go of before it reports a fatal error.
+     */
+    private function reserveMemory(): void
+    {
+        if (is_string(HandleExceptions::$reservedMemory) && strlen(HandleExceptions::$reservedMemory) < self::RESERVED_BYTES) {
+            HandleExceptions::$reservedMemory = str_repeat('x', self::RESERVED_BYTES);
+        }
+    }
+
+    /**
      * Every kind of process gets these hooks. They do nothing until an execution starts.
      */
     private function record(): void
     {
+        $this->reserveMemory();
+
         $faults = new FaultLog(config('laradar-beacon.spool'));
         $ignored = $this->list('ignore');
         $redactor = new Redactor($this->list('redact'));

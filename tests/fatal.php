@@ -55,6 +55,15 @@ Application::configure($base)
             require "{$base}/declared-twice.php";
         });
 
+        Route::get('/small-pieces/{item}', function (string $item): void {
+            DB::select('select 1');
+            ini_set('memory_limit', (string) (memory_get_usage(true) + 4 * 1024 ** 2));
+
+            for ($text = ['x']; true; $text[] = str_repeat('x', (int) $item)) {
+                // Until there is no room for one more piece. What is left between them has about that size.
+            }
+        });
+
         Route::get('/hello', fn () => 'hello');
 
         // As after `route:cache`.
