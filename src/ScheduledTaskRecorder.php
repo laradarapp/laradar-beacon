@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Laradar\Beacon;
 
 use Closure;
+use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\ScheduledBackgroundTaskFinished;
 use Illuminate\Console\Events\ScheduledTaskFailed;
 use Illuminate\Console\Events\ScheduledTaskFinished;
@@ -29,6 +30,9 @@ final class ScheduledTaskRecorder
     private const int MAX_NAME_BYTES = 512;
 
     private const int MAX_EXPRESSION_BYTES = 255;
+
+    /** What Laravel runs when a background task is over. */
+    private const string FINISH_COMMAND = 'schedule:finish';
 
     private const string PROCESSED = 'processed';
 
@@ -113,6 +117,35 @@ final class ScheduledTaskRecorder
      */
     public function backgroundTaskFinished(ScheduledBackgroundTaskFinished $event): void
     {
+        $this->recordBackgroundTask($event->task, $this->outcome($event->task));
+    }
+
+    /**
+     * Laravel announces the end of a background task only after the application's own callbacks, one of which may throw.
+     */
+    public function commandFinished(CommandFinished $event): void
+    {
+        if ($event->command !== self::FINISH_COMMAND || $event->exitCode === 0) {
+            return;
+        }
+
+        try {
+            $mutex = $event->input->getArgument('id');
+
+            foreach (app(Schedule::class)->events() as $task) {
+                if ($task->mutexName() === $mutex) {
+                    $this->recordBackgroundTask($task, self::FAILED);
+
+                    return;
+                }
+            }
+        } catch (Throwable $fault) {
+            $this->faults->report($fault);
+        }
+    }
+
+    private function recordBackgroundTask(Event $task, string $outcome): void
+    {
         if ($this->isBackgroundRecorded) {
             return;
         }
@@ -127,12 +160,12 @@ final class ScheduledTaskRecorder
                 return;
             }
 
-            $this->start($event->task, $this->trace->received(), $executionId);
+            $this->start($task, $this->trace->received(), $executionId);
         } catch (Throwable $fault) {
             $this->faults->report($fault);
         }
 
-        $this->end($this->outcome($event->task), isTimed: false);
+        $this->end($outcome, isTimed: false);
     }
 
     private function start(Event $task, ?string $traceId = null, ?string $executionId = null): void

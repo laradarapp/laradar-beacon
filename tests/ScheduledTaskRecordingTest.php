@@ -92,6 +92,29 @@ it('records a task in the background when it is over, without a duration', funct
         ->and(array_column($commands, 'trace_id'))->toEqualCanonicalizing(array_column($tasks, 'trace_id'));
 });
 
+it('records a background task as failed when a callback after it throws', function (): void {
+    $base = consoleApplication($this->directory);
+
+    console($base, ['schedule:run'], ['SCHEDULE' => 'throws afterwards'])->run();
+
+    // The log line is the last record.
+    $logs = fn (): array => array_values(array_filter(recordsOf($this->directory, 'log'), fn (array $log): bool => $log['level'] === 'error'));
+    for ($waited = 0; $waited < 100 && $logs() === []; $waited++) {
+        usleep(100_000);
+    }
+
+    $tasks = recordsOf($this->directory, 'scheduled_task');
+    $exceptions = recordsOf($this->directory, 'exception');
+
+    expect($tasks)->toHaveCount(1)
+        ->and($tasks[0])->toMatchArray(['name' => 'orders:export', 'outcome' => 'failed'])->not->toHaveKey('duration')
+        ->and($tasks[0]['trace_id'])->toBe(recordsOf($this->directory, 'command')[0]['trace_id'])
+        ->and($exceptions)->toHaveCount(1)
+        ->and($exceptions[0])->toMatchArray(['message' => 'Out of stock', 'handled' => false, 'execution_id' => $tasks[0]['execution_id']])
+        ->and($logs()[0])->toMatchArray(['execution_type' => 'scheduled_task', 'execution_name' => 'orders:export'])
+        ->and(spoolBytes($this->directory))->not->toContain('marker');
+});
+
 it('records the end of a background task whose variables were lost', function (): void {
     $base = consoleApplication($this->directory);
     $mutex = 'framework'.DIRECTORY_SEPARATOR.'schedule-'.sha1('* * * * *php artisan orders:fail');

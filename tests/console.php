@@ -146,6 +146,8 @@ $app->booted(function (): void {
         Schedule::command('orders:fail')->everyMinute()->runInBackground();
         Schedule::command('orders:export')->everyMinute()->runInBackground();
         Schedule::command('orders:export')->everyMinute()->runInBackground();
+    } elseif (getenv('SCHEDULE') === 'throws afterwards') {
+        Schedule::command('orders:export marker')->everyMinute()->runInBackground()->then(fn () => throw new DomainException('Out of stock'));
     } elseif (getenv('SCHEDULE') === 'refuses') {
         Schedule::call(fn () => throw new DomainException('Out of stock'))->everyMinute();
     } elseif (getenv('SCHEDULE') === 'fatal') {

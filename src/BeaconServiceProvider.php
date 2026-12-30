@@ -123,6 +123,7 @@ final class BeaconServiceProvider extends ServiceProvider
             $events->listen(ScheduledTaskFailed::class, $tasks->taskFailed(...));
             $events->listen(ScheduledTaskSkipped::class, $tasks->taskSkipped(...));
             $events->listen(ScheduledBackgroundTaskFinished::class, $tasks->backgroundTaskFinished(...));
+            $events->listen(CommandFinished::class, $tasks->commandFinished(...));
         }
 
         if (! in_array('query', $ignored, true)) {

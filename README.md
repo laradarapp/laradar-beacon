@@ -24,6 +24,7 @@ Nothing is recorded unless `LARADAR_ENABLED=true`.
 - Laradar shows counts as they were recorded and does not scale them up: at `0.1`, about a tenth of the requests are counted. A share that is not a number from `0` to `1` counts as `1`.
 - `LARADAR_IGNORE` leaves out records of one type only. What happens in an ignored request, job, command or task is still recorded.
 - Commands and scheduled tasks are recorded by name, never with their arguments or options.
+- What the callbacks after a background task do, such as `then()` and `onSuccess()`, is not recorded. When one of them throws, the task is recorded as failed, with that exception.
 - Jobs of a batch (`Bus::batch()`) on the database queue count as attempts but not as queued, because Laravel does not announce that they are queued.
 - Free text is not redacted: a password written into the *message* of a log line is recorded.
 - The values in a failed query are removed from the messages that Laravel and the database drivers of PHP write. Driver messages that the application copies in another form, such as only a part of one, cannot all be recognised.
