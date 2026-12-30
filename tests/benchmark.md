@@ -15,32 +15,24 @@ of which only the event is raised, because writing such a line takes Laravel far
 **These are macOS figures. Linux figures are owed:** the budget is meant for a Linux server with a local disk and spare CPU.
 
 Apple M4, 10 cores, macOS, 30 December 2026. The machine was busy with other work, so times are pessimistic. The benchmark
-ran twice with each PHP version within 6 minutes, one run at a time. These are all of them, with the load average of
-the last minute before and after each.
+ran once with each PHP version, one after the other, with the load average of the last minute before and after each.
 
-| PHP | Run | Load | 100 records, budget 0.25 ms | 500 records, budget 1 ms |
+| Shape | Figure | Budget | PHP 8.3.38, load 5.3 to 5.7 | PHP 8.4.29, load 5.7 to 10.4 |
 | --- | --- | --- | --- | --- |
-| 8.3.38 | 1 | 9.3 to 6.9 | 0.235 ms | 0.977 ms |
-| 8.3.38 | 2 | 7.5 to 7.2 | 0.250 ms | **1.149 ms, over** |
-| 8.4.29 | 1 | 6.4 to 8.3 | 0.207 ms | **1.052 ms, over** |
-| 8.4.29 | 2 | 6.4 to 5.9 | 0.192 ms | **1.115 ms, over** |
-
-That is the time in the request, without writes. **For 500 records it is over budget** in three of four runs; for 100 records it
-is within budget. Single measurements for 500 records lie between 0.86 and 1.22 ms, so on this machine the noise is larger than the
-distance to the budget.
-
-Everything else was within budget in every run:
-
-| Shape | Figure | Budget | PHP 8.3.38 | PHP 8.4.29 |
-| --- | --- | --- | --- | --- |
-| 500 ordinary records | each write during the request | 1 ms | 0.198 and 0.199 ms | 0.192 and 0.195 ms |
-| 1 MB | each write during the request | 5 ms | 0.297 and 0.301 ms | 0.270 and 0.310 ms |
-| 100 records | after the response | 0.5 ms | 0.183 and 0.190 ms | 0.182 and 0.185 ms |
-| Just under 1 MB | after the response | 5 ms | 0.315 and 0.316 ms | 0.300 and 0.293 ms |
-| Large context | in the request, without writes | 5 ms | 1.689 and 1.705 ms | 1.597 and 1.600 ms |
+| 100 records | in the request, without writes | 0.25 ms | 0.243 ms | 0.235 ms |
+| 500 records | in the request, without writes | 1 ms | **1.004 ms, over** | **1.033 ms, over** |
+| 500 ordinary records | each write during the request | 1 ms | 0.211 ms | 0.242 ms |
+| 1 MB | each write during the request | 5 ms | 0.315 ms | 0.462 ms |
+| 100 records | after the response | 0.5 ms | 0.192 ms | 0.202 ms |
+| Just under 1 MB | after the response | 5 ms | 0.332 ms | 0.582 ms |
+| Large context | in the request, without writes | 5 ms | 2.064 ms | 1.959 ms |
 | 500 records | extra peak memory | 1 MB | 0.122 MB | 0.122 MB |
 | Just under 1 MB | extra peak memory | 4 MB | 0.993 MB | 0.993 MB |
 | Large context | extra peak memory | 1 MB | 0.849 MB | 0.849 MB |
+
+**For 500 records the time in the request is over budget,** and earlier runs of nearly the same code gave 0.98 to 1.18 ms. Undisturbed
+measurements lie between 0.96 and 1.24 ms, so on this machine the noise is larger than the distance to the budget. In both runs some
+measurements were disturbed by other work, by up to 44 ms.
 
 The log lines of the benchmark all have the same context keys, which is the best case for remembering which keys are secret.
 
