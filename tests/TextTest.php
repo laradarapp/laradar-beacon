@@ -203,6 +203,15 @@ it('names a scheduled command that failed, and nothing else of its line', functi
     'two of them' => ['Scheduled command [a marker] failed with exit code [1]. Scheduled command [b marker] failed with exit code [2].', 'Scheduled command [a] failed with exit code [2].'],
 ]);
 
+it('cuts what is long or only looks like the message of a process', function (string $text, string $clean): void {
+    expect(Text::clean($text, 8192))->toBe($clean);
+})->with([
+    'a command line that was cut' => ['The command "false '.str_repeat('marker ', 20_000), 'The command "false'],
+    'a process that was cut' => ['The process "sleep '.str_repeat('marker ', 20_000), 'The process "sleep'],
+    'an output that repeats the ending' => ['The command "false marker" failed. Output: marker" failed. marker', 'The command "false" failed.'],
+    'another sentence' => ['The command "orders:export" does not exist.', 'The command "orders:export" does not exist.'],
+]);
+
 it('keeps the values of an array bound by mistake out of a copied message', function (): void {
     try {
         config(['database.connections.memory' => ['driver' => 'sqlite', 'database' => ':memory:']]);

@@ -10,10 +10,12 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Route;
 use Illuminate\View\ViewException;
 use Laravel\SerializableClosure\SerializableClosure;
 use Symfony\Component\HttpKernel\Exception\HttpException;
+use Symfony\Component\Process\Process as SymfonyProcess;
 
 beforeEach(function (): void {
     useDatabase();
@@ -304,3 +306,40 @@ final class ThrowingMiddleware
         throw new LogicException('Before any route.');
     }
 }
+
+it('never writes the command line or the output of a process', function (Closure $run, string $message): void {
+    Route::get('/orders', function () use ($run): void {
+        try {
+            $run();
+        } catch (Throwable $exception) {
+            expect($exception->getMessage())->toContain('MARK');
+            Log::error($exception->getMessage(), [
+                'exception' => $exception,
+                'text' => $exception->getMessage(),
+                'json' => json_encode(['message' => $exception->getMessage()]),
+                'trace' => (string) $exception,
+            ]);
+            Log::error("It failed: {$exception->getMessage()}");
+
+            throw $exception;
+        }
+    });
+
+    $this->get('/orders')->assertStatus(500);
+
+    $logs = recordsOf($this->directory, 'log');
+
+    expect(array_column(recordsOf($this->directory, 'exception'), 'message'))->toBe([$message])
+        ->and($logs)->toHaveCount(3)
+        ->and($logs[0]['message'])->toBe($message)
+        ->and($logs[0]['context']['exception']['message'])->toBe($message)
+        ->and($logs[1]['message'])->toStartWith('It failed: '.strtok($message, '.'))
+        ->and($logs[2]['message'])->toBe($message)
+        ->and(spoolBytes($this->directory))->not->toContain('MARK');
+})->with([
+    'failed' => [fn () => Process::run('sh -c "echo MARKOUT; echo MARKERR >&2; exit 3" --password=MARKPROC')->throw(), 'The command "sh" failed. Exit Code: 3'],
+    'failed as a list' => [fn () => Process::run(['false', '--password=MARKPROC'])->throw(), 'The command "false" failed. Exit Code: 1'],
+    'out of time' => [fn () => Process::timeout(1)->run('TOKEN=MARKVAR sleep 5; echo MARKPROC'), 'The process "sleep" exceeded the timeout of 1 seconds.'],
+    'failed in Symfony' => [fn () => (new SymfonyProcess(['false', '--password=MARKPROC']))->mustRun(), 'The command "false" failed. Exit Code: 1'],
+    'out of time in Symfony' => [fn () => (new SymfonyProcess(['sh', '-c', 'sleep 5; echo MARKPROC'], timeout: 0.1))->run(), 'The process "sh" exceeded the timeout of 0.1 seconds.'],
+]);

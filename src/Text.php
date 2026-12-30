@@ -4,12 +4,18 @@ declare(strict_types=1);
 
 namespace Laradar\Beacon;
 
+use Illuminate\Contracts\Process\ProcessResult;
 use Illuminate\Contracts\Queue\Job;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\RequestException;
+use Illuminate\Process\Exceptions\ProcessFailedException;
+use Illuminate\Process\Exceptions\ProcessTimedOutException;
 use Illuminate\Queue\MaxAttemptsExceededException;
 use Illuminate\Queue\TimeoutExceededException;
 use Symfony\Component\Console\Exception\ExceptionInterface as ConsoleException;
+use Symfony\Component\Process\Exception\ProcessFailedException as SymfonyProcessFailedException;
+use Symfony\Component\Process\Exception\ProcessTimedOutException as SymfonyProcessTimedOutException;
+use Symfony\Component\Process\Process;
 use Throwable;
 
 use function intdiv;
@@ -92,7 +98,7 @@ final class Text
             return $text;
         }
 
-        return self::cut(self::withoutUrls(self::withoutDatabaseValues(self::withoutSourceCode(self::withoutResponseBody(self::withoutRequestPath(self::withoutCommandLine($text)))))), $maxBytes);
+        return self::cut(self::withoutUrls(self::withoutDatabaseValues(self::withoutSourceCode(self::withoutResponseBody(self::withoutRequestPath(self::withoutProcess(self::withoutCommandLine($text))))))), $maxBytes);
     }
 
     /**
@@ -106,20 +112,26 @@ final class Text
             $cause instanceof QueryException => self::queryMessage($cause, $maxBytes),
             $cause instanceof ConsoleException => self::CONSOLE_MESSAGE,
             $cause instanceof MaxAttemptsExceededException => self::attemptsMessage($cause, $maxBytes),
+            $cause instanceof Throwable => self::processMessage($cause, $maxBytes),
             default => self::clean(self::ownMessage($exception), $maxBytes),
         };
     }
 
     /**
      * What an exception is, or was caused by, whose message is rebuilt: a query error quotes the bound values, one of
-     * Symfony's console what was typed, and one of the queue the job's display name, which may be a whole command line.
+     * Symfony's console what was typed, one of the queue the job's display name, which may be a whole command line, and
+     * one of a process its command line and everything it printed.
      */
     public static function causeToRebuild(Throwable $exception): ?Throwable
     {
         do {
             if ($exception instanceof QueryException
                 || $exception instanceof ConsoleException
-                || $exception instanceof MaxAttemptsExceededException) {
+                || $exception instanceof MaxAttemptsExceededException
+                || $exception instanceof ProcessFailedException
+                || $exception instanceof ProcessTimedOutException
+                || $exception instanceof SymfonyProcessFailedException
+                || $exception instanceof SymfonyProcessTimedOutException) {
                 return $exception;
             }
         } while (($exception = $exception->getPrevious()) instanceof Throwable);
@@ -213,6 +225,24 @@ final class Text
     }
 
     /**
+     * The messages of a failed process and of one that ran out of time, where they were copied. What it printed follows
+     * the first of them, and a trace that quotes the command line may follow both, so all of that goes. Without an
+     * ending it is a command line that window() cut, or another sentence that starts the same.
+     */
+    private static function withoutProcess(string $text): string
+    {
+        return (string) preg_replace_callback(
+            [
+                '/(The command \\\\*+")(?:(.*)(\\\\*+" failed\.).*|(.{32768,}))/s',
+                '/(The process \\\\*+")(?:(.*)(\\\\*+" exceeded the timeout of [\d.]*+ seconds\.).*|(.{32768,}))/s',
+            ],
+            fn (array $line): string => $line[1].CommandName::inShell($line[4] ?? $line[2]).($line[3] ?? ''),
+            $text,
+            1,
+        );
+    }
+
+    /**
      * Laravel's messages for an unknown path and for a wrong method quote the path that was asked for. It is raw,
      * so there is no white space in it. The text may end within the first message, where window() cut it.
      */
@@ -243,6 +273,33 @@ final class Text
         return self::cut($class.($error instanceof TimeoutExceededException
             ? ' has timed out.'
             : ' has been attempted too many times.'), $maxBytes);
+    }
+
+    /**
+     * As Laravel and Symfony word them, but with the name of the program alone, and without its output.
+     */
+    private static function processMessage(Throwable $error, int $maxBytes): string
+    {
+        $process = match (true) {
+            $error instanceof ProcessFailedException, $error instanceof ProcessTimedOutException => $error->result,
+            $error instanceof SymfonyProcessFailedException, $error instanceof SymfonyProcessTimedOutException => $error->getProcess(),
+            default => null,
+        };
+        $program = CommandName::inShell(match (true) {
+            $process instanceof ProcessResult => $process->command(),
+            $process instanceof Process => $process->getCommandLine(),
+            default => '',
+        });
+
+        if ($error instanceof ProcessTimedOutException || $error instanceof SymfonyProcessTimedOutException) {
+            $timeout = $error instanceof ProcessTimedOutException ? $error->exceededTimeout() : $error->getExceededTimeout();
+
+            return self::cut("The process \"{$program}\" exceeded the timeout of {$timeout} seconds.", $maxBytes);
+        }
+
+        $exitCode = $process instanceof ProcessResult ? $process->exitCode() : $process?->getExitCode();
+
+        return self::cut("The command \"{$program}\" failed. Exit Code: {$exitCode}", $maxBytes);
     }
 
     /**
