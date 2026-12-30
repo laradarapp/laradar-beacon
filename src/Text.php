@@ -47,11 +47,8 @@ final class Text
     private const int MAX_LAST_WORD_BYTES = 16_384;
 
     /** What a text without a slash has when a rule applies to it. identifier() relies on the capital letters and the backtick. */
-    private const array SIGNS = [
-        'SQLSTATE[', '(Connection: ', 'DETAIL:', "Duplicate entry '",
-        'HTTP request returned status code ', 'resulted in a `', 'The ', 'Scheduled command [',
-        'No arguments expected', 'Too many arguments',
-    ];
+    private const string SIGNS = '/SQLSTATE\[|\(Connection: |DETAIL:|Duplicate entry \'|HTTP request returned status code |resulted in a `'
+        .'|The |Scheduled command \[|No arguments expected|Too many arguments/';
 
     /** The base path that the pattern is for. It is the same for every request of a process. */
     private static ?string $basePath = null;
@@ -275,13 +272,8 @@ final class Text
      */
     private static function needsRules(string $text): bool
     {
-        foreach (self::SIGNS as $sign) {
-            if (str_contains($text, $sign)) {
-                return true;
-            }
-        }
-
-        return false;
+        // One search for all of them. A text that cannot be searched gets the rules.
+        return preg_match(self::SIGNS, $text) !== 0;
     }
 
     /**
