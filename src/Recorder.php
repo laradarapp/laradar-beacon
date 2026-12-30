@@ -42,6 +42,9 @@ final class Recorder
 
     private const int MAX_BYTES = 1024 ** 2;
 
+    /** The same once the first record that waits is older than this when another is added. */
+    private const int MAX_WAIT_NANOSECONDS = 5_000_000_000;
+
     private int $state = self::IDLE;
 
     /** What reading interrupted. */
@@ -68,6 +71,9 @@ final class Recorder
 
     /** How many they are. */
     private int $count = 0;
+
+    /** When the first of them was added, on the clock that is never set. */
+    private int $waitingSince = 0;
 
     private bool $endedFatally = false;
 
@@ -222,9 +228,15 @@ final class Recorder
         }
 
         $this->lines .= self::line($type, $timestamp, $this->traceId, $this->executionId, $fields);
-        $this->count++;
+        $now = hrtime(true);
 
-        if ($this->count >= self::MAX_RECORDS || strlen($this->lines) >= self::MAX_BYTES) {
+        if ($this->count++ === 0) {
+            $this->waitingSince = $now;
+        }
+
+        if ($this->count >= self::MAX_RECORDS
+            || strlen($this->lines) >= self::MAX_BYTES
+            || $now - $this->waitingSince > self::MAX_WAIT_NANOSECONDS) {
             $this->write(mayMeasure: $this->type !== self::REQUEST);
         }
     }

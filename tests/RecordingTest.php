@@ -244,6 +244,35 @@ it('counts the spool only after the response of a very large request', function 
         ->and(glob("{$this->directory}/spool/ready/*"))->toHaveCount(3);
 });
 
+it('writes what waits once it is five seconds old', function (float $seconds, int $chunks): void {
+    useDatabase();
+    $ready = "{$this->directory}/spool/ready/*";
+    $written = null;
+    $counted = 0;
+    Fakes::$listing = function () use (&$counted): void {
+        $counted++;
+    };
+    Route::get('/stream', function () use ($ready, $seconds, &$written, &$counted): string {
+        DB::select('select 1');
+        Fakes::$elapsed += 3_000_000_000;
+        DB::select('select 2');
+        Fakes::$elapsed += (int) (($seconds - 3) * 1e9);
+        DB::select('select 3');
+        DB::select('select 4');
+        $written = [count(glob($ready)), $counted];
+
+        return 'stream';
+    });
+
+    $this->get('/stream')->assertOk();
+
+    // Never counted before the response.
+    expect($written)->toBe([$chunks, 0])
+        ->and(glob($ready))->toHaveCount($chunks + 1)
+        ->and(array_column(recordsOf($this->directory, 'query'), 'sql'))->toBe(['select 1', 'select 2', 'select 3', 'select 4'])
+        ->and(array_unique(array_column(records($this->directory), 'execution_id')))->toHaveCount(1);
+})->with(['after 5.1 seconds' => [5.1, 1], 'after 4.9 seconds' => [4.9, 0]]);
+
 it('loses only the parts that cannot be written, and answers normally', function (): void {
     useDatabase();
     $spool = "{$this->directory}/spool";

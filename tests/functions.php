@@ -24,6 +24,11 @@ function microtime(bool $asFloat): string|float
     return \microtime($asFloat);
 }
 
+function hrtime(bool $asNumber): int
+{
+    return \hrtime(true) + Fakes::$elapsed;
+}
+
 /** @return resource|false */
 function opendir(string $directory)
 {

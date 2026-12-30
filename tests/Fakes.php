@@ -20,8 +20,12 @@ final class Fakes
     /** Called whenever the package asks for the exact time, which every hook does. */
     public static ?Closure $clock = null;
 
+    /** So many nanoseconds more than really passed. */
+    public static int $elapsed = 0;
+
     public static function reset(): void
     {
+        self::$elapsed = 0;
         self::$time = null;
         self::$listing = null;
         self::$clock = null;
