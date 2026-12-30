@@ -38,7 +38,9 @@ final class BeaconServiceProvider extends ServiceProvider
             return;
         }
 
-        $recorder = new Recorder($kernel, $this->spoolWriter(), new FaultLog(config('laradar-beacon.spool')));
+        $faults = new FaultLog(config('laradar-beacon.spool'));
+        $ignored = $this->list('ignore');
+        $recorder = new Recorder($kernel, $this->spoolWriter(), $faults, ! in_array('request', $ignored, true));
 
         $this->app->make('events')->listen(RequestHandled::class, $recorder->responseReady(...));
 
@@ -57,5 +59,20 @@ final class BeaconServiceProvider extends ServiceProvider
             config('laradar-beacon.max_files', SpoolUsage::DEFAULT_MAX_FILES),
             config('laradar-beacon.max_bytes', SpoolUsage::DEFAULT_MAX_BYTES),
         ));
+    }
+
+    /**
+     * The lower-case names in a setting that lists them separated by commas.
+     *
+     * @return list<string>
+     */
+    private function list(string $setting): array
+    {
+        $names = config("laradar-beacon.{$setting}");
+
+        return is_string($names) ? array_values(array_filter(array_map(
+            fn (string $name): string => mb_strtolower(trim($name)),
+            explode(',', $names),
+        ), fn (string $name): bool => $name !== '')) : [];
     }
 }

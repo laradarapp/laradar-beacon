@@ -32,6 +32,7 @@ final class Recorder
         private readonly Kernel $kernel,
         private readonly SpoolWriter $spool,
         private readonly FaultLog $faults,
+        private readonly bool $recordsRequests = true,
     ) {}
 
     /**
@@ -99,7 +100,7 @@ final class Recorder
         }
 
         try {
-            if ($this->respondedAt instanceof Carbon) {
+            if ($this->recordsRequests && $this->respondedAt instanceof Carbon) {
                 $this->addRequest($startedAt, $this->respondedAt, $request, $response->getStatusCode());
             }
         } catch (Throwable $fault) {

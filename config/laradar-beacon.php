@@ -23,4 +23,28 @@ return [
     'max_files' => SpoolUsage::limit(env('LARADAR_SPOOL_MAX_FILES'), SpoolUsage::DEFAULT_MAX_FILES),
     'max_bytes' => SpoolUsage::limit(env('LARADAR_SPOOL_MAX_BYTES'), SpoolUsage::DEFAULT_MAX_BYTES),
 
+    /*
+     * The lowest level of log lines that are recorded.
+     */
+    'log_level' => env('LARADAR_LOG_LEVEL', 'debug'),
+
+    /*
+     * Record types that are never recorded, separated by commas: request, query, outgoing_request,
+     * exception, cache_event, log and user.
+     */
+    'ignore' => env('LARADAR_IGNORE', ''),
+
+    /*
+     * More names of secret keys, separated by commas. In the context of a log line, the value of every key
+     * whose name contains one of them is replaced. Common names such as password and token always count.
+     */
+    'redact' => env('LARADAR_REDACT', ''),
+
+    /*
+     * The attributes of the user model that hold the name and the username. Without the second one,
+     * the username is the email attribute or else the username attribute.
+     */
+    'user_name_attribute' => env('LARADAR_USER_NAME_ATTRIBUTE', 'name'),
+    'user_username_attribute' => env('LARADAR_USER_USERNAME_ATTRIBUTE', ''),
+
 ];

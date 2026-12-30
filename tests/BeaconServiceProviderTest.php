@@ -24,14 +24,50 @@ it('is enabled by exactly true', function (mixed $value): void {
     expect(Event::hasListeners(RequestHandled::class))->toBeFalse();
 })->with([null, false, 1, '1', 'yes']);
 
-it('has four settings, off by default and in the storage directory', function (): void {
+it('has nine settings, off by default and in the storage directory', function (): void {
     expect(require __DIR__.'/../config/laradar-beacon.php')->toBe([
         'enabled' => false,
         'spool' => storage_path('laradar'),
         'max_files' => 250_000,
         'max_bytes' => 5_368_709_120,
+        'log_level' => 'debug',
+        'ignore' => '',
+        'redact' => '',
+        'user_name_attribute' => 'name',
+        'user_username_attribute' => '',
     ]);
 });
+
+it('takes what is recorded from the environment', function (string $variable, string $setting): void {
+    putenv("{$variable}=a value");
+
+    try {
+        expect((require __DIR__.'/../config/laradar-beacon.php')[$setting])->toBe('a value');
+    } finally {
+        putenv($variable);
+    }
+})->with([
+    ['LARADAR_LOG_LEVEL', 'log_level'],
+    ['LARADAR_IGNORE', 'ignore'],
+    ['LARADAR_REDACT', 'redact'],
+    ['LARADAR_USER_NAME_ATTRIBUTE', 'user_name_attribute'],
+    ['LARADAR_USER_USERNAME_ATTRIBUTE', 'user_username_attribute'],
+]);
+
+it('writes nothing for a request when requests are ignored', function (string $ignore, int $chunks): void {
+    config(['laradar-beacon.ignore' => $ignore]);
+    $this->enableBeacon();
+    Route::get('/hello', fn () => 'hello');
+
+    $this->get('/hello')->assertOk()->assertSee('hello');
+
+    expect(glob("{$this->directory}/spool/ready/*"))->toHaveCount($chunks)
+        ->and($this->logLines())->toBe([]);
+})->with([
+    'alone' => ['request', 0],
+    'in a list' => [' unknown, Request,,', 0],
+    'an unknown type' => ['requests', 1],
+]);
 
 it('takes the spool limits from the environment', function (): void {
     putenv('LARADAR_SPOOL_MAX_FILES=5');
