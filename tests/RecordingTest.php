@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Laradar\Beacon\FaultLog;
 use Laradar\Beacon\Recorder;
+use Laradar\Beacon\Redactor;
 use Laradar\Beacon\Tests\Fakes;
 use Laradar\Beacon\Tests\ShortWriteStream;
 use Laradar\Beacon\UserRecorder;
@@ -492,7 +493,7 @@ function separateRecorder(Application $app, string $directory): Recorder
     mkdir("{$directory}/separate");
     $kernel = $app->make(Kernel::class);
     $faults = new FaultLog("{$directory}/spool");
-    $recorder = new Recorder($kernel, spoolWriter("{$directory}/separate/spool"), $faults, new UserRecorder($faults, 'name', ''));
+    $recorder = new Recorder($kernel, spoolWriter("{$directory}/separate/spool"), $faults, new UserRecorder($faults, 'name', ''), new Redactor);
 
     Event::listen(RequestHandled::class, $recorder->responseReady(...));
     $kernel->whenRequestLifecycleIsLongerThan(-INF, $recorder->requestTerminated(...));

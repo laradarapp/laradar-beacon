@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Filesystem\Filesystem;
 use Illuminate\Support\Facades\Process;
+use Laradar\Beacon\Redactor;
 use Laradar\Beacon\SpoolUsage;
 use Laradar\Beacon\SpoolWriter;
 use Laradar\Beacon\Tests\TestCase;
@@ -136,4 +137,14 @@ function endFatally(string $directory, string $uri, bool $enabled = true, array 
         'LARADAR_ENABLED' => $enabled ? 'true' : 'false',
         ...$environment,
     ])->run([PHP_BINARY, '-d', 'display_errors=0', '-d', 'log_errors=0', __DIR__.'/fatal.php', $base, $uri])->output();
+}
+
+/**
+ * The names of context keys that a redactor remembers, and whether each is secret.
+ *
+ * @return array<string, bool>
+ */
+function rememberedNames(Redactor $redactor): array
+{
+    return (new ReflectionProperty($redactor, 'remembered'))->getValue($redactor);
 }

@@ -63,11 +63,13 @@ final class BeaconServiceProvider extends ServiceProvider
         $faults = new FaultLog(config('laradar-beacon.spool'));
         $ignored = $this->list('ignore');
         $user = $this->userRecorder($faults);
+        $redactor = new Redactor($this->list('redact'));
         $recorder = new Recorder(
             $kernel,
             $this->spoolWriter(),
             $faults,
             $user,
+            $redactor,
             recordsRequests: ! in_array('request', $ignored, true),
             recordsUsers: ! in_array('user', $ignored, true),
         );
@@ -97,7 +99,7 @@ final class BeaconServiceProvider extends ServiceProvider
             $events->listen(MessageLogged::class, (new LogRecorder(
                 $recorder,
                 $faults,
-                new Redactor($this->list('redact')),
+                $redactor,
                 config('laradar-beacon.log_level'),
             ))->messageLogged(...));
         }

@@ -60,6 +60,7 @@ final class Recorder
         private readonly SpoolWriter $spool,
         private readonly FaultLog $faults,
         private readonly UserRecorder $user,
+        private readonly Redactor $redactor,
         private readonly bool $recordsRequests = true,
         private readonly bool $recordsUsers = true,
     ) {}
@@ -210,6 +211,7 @@ final class Recorder
         $this->count = 0;
         $this->respondedAt = null;
         $this->endedFatally = false;
+        $this->redactor->forget();
     }
 
     private function attempt(Closure $step): void

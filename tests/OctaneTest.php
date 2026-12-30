@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
+use Laradar\Beacon\LogRecorder;
 use Laravel\Octane\Events\RequestReceived;
 
 beforeEach(function (): void {
@@ -75,6 +76,28 @@ it('never gives a request the name of an earlier one', function (bool $terminate
     $logs = recordsOf($this->directory, 'log');
 
     expect(end($logs)['execution_name'])->toBe('GET /log');
+})->with(['finished' => true, 'never finished' => false]);
+
+it('never gives a request the remembered names of an earlier one', function (bool $terminate): void {
+    $listeners = array_map(
+        fn (Closure $listener): ?object => (new ReflectionFunction($listener))->getClosureThis(),
+        Event::getRawListeners()[MessageLogged::class],
+    );
+    $recorder = current(array_filter($listeners, fn (?object $object): bool => $object instanceof LogRecorder));
+    $redactor = (new ReflectionProperty(LogRecorder::class, 'redactor'))->getValue($recorder);
+    $seen = [];
+    Route::get('/key/{name}', function (string $name) use ($redactor, &$seen): string {
+        $before = rememberedNames($redactor);
+        Log::info('A line.', [$name => 1]);
+        $seen[] = [$before, rememberedNames($redactor)];
+
+        return $name;
+    });
+
+    handleUnderOctane($this->app, '/key/alice', $terminate);
+    handleUnderOctane($this->app, '/key/bob');
+
+    expect($seen)->toBe([[[], ['alice' => false]], [[], ['bob' => false]]]);
 })->with(['finished' => true, 'never finished' => false]);
 
 it('registers its listeners once', function (): void {

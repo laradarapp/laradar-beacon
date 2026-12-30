@@ -130,3 +130,30 @@ enum PlainSample
 {
     case First;
 }
+
+it('gives the same answer for a name it remembers', function (): void {
+    $redactor = new Redactor(['iban']);
+    $context = ['Token' => 'marker', 'IBAN' => 'marker', 'user' => ['token' => 'marker', 'user' => 7], 'a/b' => 1];
+    $expected = ['Token' => '[redacted]', 'IBAN' => '[redacted]', 'user' => ['token' => '[redacted]', 'user' => 7], 'a/b' => 1];
+
+    expect($redactor->redact($context))->toBe($expected)
+        ->and($redactor->redact($context))->toBe($expected)
+        ->and(rememberedNames($redactor))->toBe(['Token' => true, 'IBAN' => true, 'token' => true, 'user' => false]);
+
+    $redactor->forget();
+
+    expect(rememberedNames($redactor))->toBe([])
+        ->and($redactor->redact($context))->toBe($expected);
+});
+
+it('remembers few names, and no long ones', function (): void {
+    $redactor = new Redactor;
+    $redactor->redact([str_repeat('x', 65) => 1]);
+
+    expect(rememberedNames($redactor))->toBe([]);
+
+    $redactor->redact(array_fill_keys(array_map(fn (int $number): string => "key {$number}", range(1, 600)), 1));
+
+    expect(rememberedNames($redactor))->toHaveCount(500)
+        ->and($redactor->redact(['key 600' => 1, 'last token' => 'marker']))->toBe(['key 600' => 1, 'last token' => '[redacted]']);
+});
