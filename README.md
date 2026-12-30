@@ -68,7 +68,8 @@ sudo install --directory --group=www-data --mode=2775 storage/laradar
 sudo usermod --append --groups www-data laradar-watcher
 ```
 
-- Restart PHP, the queue workers and the watcher afterwards: a process learns its groups when it starts.
+- Restart PHP, the queue workers and the watcher afterwards: a process learns its groups when it starts. **If you are logged in as `deploy` yourself, log out and in
+  again** before the next `php artisan`. Otherwise that command cannot write to the spool, and says so in the application's log.
 - The `2` in `2775` makes everything inside belong to the same group. The package sets the modes of what it creates itself, whatever the umask.
 - All of these users must also be able to enter the directories above `storage/laradar`.
 - `laradar-watcher check` tells you whether the watcher can use the spool, once the application has written to it.
