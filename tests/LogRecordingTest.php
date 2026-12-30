@@ -147,7 +147,7 @@ it('spends little on a large context', function (Closure $context): void {
 })->with([
     'many rows' => [fn (): array => ['rows' => array_map(fn (int $id): array => ['id' => $id, 'name' => 'x'], range(1, 200_000))]],
     'long text' => [fn (): array => ['text' => str_repeat('x', 10 * 1024 ** 2)]],
-    'a long key' => [fn (): array => [str_repeat('x', 10 * 1024 ** 2) => 1]],
+    'a long key' => [fn (): array => [str_repeat('https://example.com/x ', 500_000) => 1]],
     'many control characters' => [fn (): array => ['text' => str_repeat("\x01", 65_000)]],
     'many exceptions' => [fn (): array => array_map(fn (): Throwable => new DomainException(str_repeat('x', 5000)), range(1, 1000))],
 ]);

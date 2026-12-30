@@ -253,3 +253,10 @@ it('keeps to the rules where a very long text is cut', function (string $value):
     'a value' => ["Duplicate entry 'marker'"],
     'a code' => ['SQLSTATE[23505] marker'],
 ]);
+
+it('fills a field although the rules make a very long text shorter', function (): void {
+    $text = str_repeat('https://example.com/'.str_repeat('x', 1000).' ', 60).str_repeat('The end. ', 100_000);
+
+    expect(Text::clean($text, 8192))->toContain('The end.')
+        ->and(Text::identifier(str_repeat('word ', 100_000), 32_768))->toHaveLength(32_768);
+});
