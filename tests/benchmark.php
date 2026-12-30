@@ -15,6 +15,7 @@ use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Filesystem\Filesystem;
 use Illuminate\Foundation\Application;
 use Illuminate\Http\Request;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -27,11 +28,15 @@ const RUNS = 5;
 const WARM_UPS = 20;
 const REQUESTS = 60;
 
+/** The rows in the context of the only log line of the shape that is about them. */
+const CONTEXT_ROWS = 200_000;
+
 /** Each shape: the events of a request, whose own record comes on top, and the length of their SQL. */
 const SHAPES = [
     '100 records' => [99, 0],
     '500 records' => [499, 0],
     'just under 1 MB' => [385, 2400],
+    'large context' => [0, 0],
     'write of 500 records' => [500, 0],
     'write of 1 MB' => [420, 2400],
 ];
@@ -44,8 +49,10 @@ const BUDGETS = [
     ['write of 1 MB', 'write', 'ms', 5.0],
     ['100 records', 'after', 'ms', 0.5],
     ['just under 1 MB', 'after', 'ms', 5.0],
+    ['large context', 'capture', 'ms', 5.0],
     ['500 records', 'memory', 'MB', 1.0],
     ['just under 1 MB', 'memory', 'MB', 4.0],
+    ['large context', 'memory', 'MB', 1.0],
 ];
 
 const NAMES = [
@@ -78,10 +85,19 @@ function measureShape(string $base, string $shape): array
     $ready = "{$base}/storage/laradar/ready";
     $write = null;
 
+    // Made once, and not in the request. Only the event is raised, because writing the line takes Laravel far longer.
+    $imported = $shape !== 'large context' ? null : new MessageLogged('info', 'Imported', [
+        'rows' => array_map(fn (int $id): array => ['id' => $id, 'name' => 'x', 'price' => 9.5], range(1, CONTEXT_ROWS)),
+    ]);
+
     $app = Application::configure($base)
         ->withProviders([BeaconServiceProvider::class])
-        ->withRouting(using: function () use ($events, $sqlBytes, $findsWrite, $ready, &$write): void {
-            Route::get('/items/{item}', function () use ($events, $sqlBytes, $findsWrite, $ready, &$write): string {
+        ->withRouting(using: function () use ($events, $sqlBytes, $findsWrite, $ready, $imported, &$write): void {
+            Route::get('/items/{item}', function () use ($events, $sqlBytes, $findsWrite, $ready, $imported, &$write): string {
+                if ($imported !== null) {
+                    event($imported);
+                }
+
                 $sql = $sqlBytes === 0
                     ? 'select ? as "id", ? as "name", ? as "price" where 1 in (?, ?, ?)'
                     : 'select ? as "id", ? as "name", ? as "price" where 1 in (?, ?, ?) /* '.str_repeat('x', $sqlBytes).' */';
@@ -210,6 +226,7 @@ for ($run = 0; $run < RUNS; $run++) {
         // The figures mean something only if the package wrote what the shape says.
         if ($off['chunks'] !== 0 && $off['chunks'] !== 0.0
             || (int) $on['chunks'] !== ($isWrite ? 2 : 1)
+            || $shape === 'large context' && $on['bytes'] > 2000
             || $shape === 'just under 1 MB' && ($on['bytes'] < 0.95 * 1024 ** 2 || $on['bytes'] >= 1024 ** 2)) {
             throw new RuntimeException("Unexpected chunks for {$shape}: ".json_encode([$off, $on]));
         }

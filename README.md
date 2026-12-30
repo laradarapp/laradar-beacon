@@ -18,6 +18,6 @@ Nothing is recorded unless `LARADAR_ENABLED=true`.
 
 - Free text is not redacted: a password written into the *message* of a log line is recorded.
 - The values in a failed query are removed from the messages that Laravel and the database drivers of PHP write. Driver messages that the application copies in another form, such as only a part of one, cannot all be recognised.
-- A request that the application ends with `exit`, `die` or `dd()` leaves no records.
+- A request that the application ends with `exit`, `die` or `dd()` leaves no records, except those of a very large request that were already written while it ran.
 - Log lines below the application's own `LOG_LEVEL` are not recorded, whatever `LARADAR_LOG_LEVEL` says.
 - An exception is not recorded when the application stops its report first, with `reportable(...)->stop()` or with a `report()` method on the exception itself.
