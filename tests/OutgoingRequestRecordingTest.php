@@ -2,8 +2,12 @@
 
 declare(strict_types=1);
 
+use GuzzleHttp\Client;
+use GuzzleHttp\Exception\ClientException;
 use GuzzleHttp\Exception\RequestException as GuzzleRequestException;
 use GuzzleHttp\Exception\ResponseException;
+use GuzzleHttp\Handler\MockHandler;
+use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Promise\Create;
 use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\Psr7\Response;
@@ -16,6 +20,35 @@ use Illuminate\Support\Facades\Route;
 
 beforeEach(function (): void {
     $this->enableBeacon();
+});
+
+it('never writes the body of a response that failed without laravel', function (): void {
+    Route::get('/orders', function (): void {
+        $client = new Client(['handler' => HandlerStack::create(new MockHandler([new Response(401, body: '{"access_token":"marker"}')]))]);
+
+        try {
+            $client->get('https://example.com/');
+        } catch (ClientException $exception) {
+            expect($exception->getMessage())->toContain('marker');
+            Log::error($exception->getMessage(), [
+                'exception' => $exception,
+                'text' => $exception->getMessage(),
+                'json' => json_encode([$exception->getMessage()]),
+                'trace' => (string) $exception,
+            ]);
+
+            throw $exception;
+        }
+    });
+
+    $this->get('/orders')->assertStatus(500);
+
+    $message = 'Client error: `GET https://example.com/[redacted] resulted in a `401 Unauthorized` response:';
+
+    expect(array_column(recordsOf($this->directory, 'exception'), 'message'))->toBe([$message])
+        ->and(array_column(recordsOf($this->directory, 'log'), 'message'))->toBe([$message, $message])
+        ->and(recordsOf($this->directory, 'log')[0]['context']['exception']['message'])->toBe($message)
+        ->and(spoolBytes($this->directory))->not->toContain('marker');
 });
 
 it('never writes the body of a failed response', function (int|false $truncateAt): void {

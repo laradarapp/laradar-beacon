@@ -22,8 +22,11 @@ final class Text
 {
     private const string REDACTED = '[redacted]';
 
-    /** What a text without a slash has when a rule applies to it. Each has a capital letter, which identifier() relies on. */
-    private const array SIGNS = ['SQLSTATE[', '(Connection: ', 'DETAIL:', "Duplicate entry '", 'HTTP request returned status code ', 'The '];
+    /** What a text without a slash has when a rule applies to it. needsRules() relies on the capital letters and the backtick. */
+    private const array SIGNS = [
+        'SQLSTATE[', '(Connection: ', 'DETAIL:', "Duplicate entry '",
+        'HTTP request returned status code ', 'resulted in a `', 'The ',
+    ];
 
     /** The base path that the pattern is for. It is the same for every request of a process. */
     private static ?string $basePath = null;
@@ -53,8 +56,9 @@ final class Text
             $text = mb_scrub($text, 'UTF-8');
         }
 
-        // Nearly every text ends here, and there are many in a request. Every rule needs a slash or a capital letter.
-        if (strlen($text) <= $maxBytes && ! str_contains($text, '/') && (strtolower($text) === $text || ! self::needsRules($text))) {
+        // Nearly every text ends here, and there are many in a request. Every rule needs a slash, a capital letter
+        // or a backtick.
+        if (strlen($text) <= $maxBytes && ! str_contains($text, '/') && ! self::needsRules($text)) {
             return $text;
         }
 
@@ -98,11 +102,17 @@ final class Text
     }
 
     /**
-     * The same where the message was copied. A body may hold anything, so there is no telling where it ends.
+     * The same where the message was copied, and for the messages of Guzzle. A body may hold anything, so there is no telling where it ends.
      */
     private static function withoutResponseBody(string $text): string
     {
-        return (string) preg_replace('/(HTTP request returned status code \d++:).*/s', '$1', $text, 1);
+        // The other server chooses the words after its status. Unless they look as usual, they go as well.
+        return (string) preg_replace(
+            '/(HTTP request returned status code \d++:|resulted in a `(?:[^`\r\n]{0,100}+` response:?|\d*+)).*/s',
+            '$1',
+            $text,
+            1,
+        );
     }
 
     /**
@@ -121,6 +131,11 @@ final class Text
      */
     private static function needsRules(string $text): bool
     {
+        // One look at the text answers for nearly all.
+        if (strtolower($text) === $text && ! str_contains($text, '`')) {
+            return false;
+        }
+
         foreach (self::SIGNS as $sign) {
             if (str_contains($text, $sign)) {
                 return true;

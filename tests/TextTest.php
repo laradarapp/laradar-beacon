@@ -106,6 +106,17 @@ it('drops values from the text of a driver', function (string $text, string $cle
     'not a value' => ['Duplicate entry found', 'Duplicate entry found'],
 ]);
 
+it('drops the body of a response', function (string $text, string $clean): void {
+    expect(Text::clean($text))->toBe($clean)
+        ->and(Text::identifier($text))->toBe($clean);
+})->with([
+    'usual words' => ['resulted in a `401 Unauthorized` response: marker', 'resulted in a `401 Unauthorized` response:'],
+    'small letters' => ['resulted in a `401 no` response: marker', 'resulted in a `401 no` response:'],
+    'no body' => ['resulted in a `404 Not Found` response', 'resulted in a `404 Not Found` response'],
+    'other words' => ['resulted in a `401 a`marker` response: marker', 'resulted in a `401'],
+    'words cut short' => ["resulted in a `401 marker\nmarker", 'resulted in a `401'],
+]);
+
 it('drops the path that was asked for', function (string $text, string $clean): void {
     expect(Text::clean($text))->toBe($clean)
         ->and(Text::identifier($text))->toBe($clean);
