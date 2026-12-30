@@ -26,8 +26,6 @@ final readonly class LogRecorder
 
     private const int MAX_MESSAGE_BYTES = 8192;
 
-    private const int MAX_CONTEXT_BYTES = 65_536;
-
     /** @var list<string> */
     private array $skippedLevels;
 
@@ -68,15 +66,16 @@ final readonly class LogRecorder
                 'execution_type' => 'request',
                 'execution_name' => $this->recorder->requestName(),
             ];
-            $encoded = Recorder::encode($fields);
+            $bytes = $this->redactor->bytes();
+            $encoded = $bytes > Redactor::MAX_BYTES ? '' : Recorder::encode($fields);
 
             // The context is measured by itself only when the whole is too large for it.
-            if (strlen($encoded) > self::MAX_CONTEXT_BYTES) {
+            if (strlen($encoded) > Redactor::MAX_BYTES) {
                 $bytes = strlen(Recorder::encode($fields['context']));
+            }
 
-                if ($bytes > self::MAX_CONTEXT_BYTES) {
-                    $encoded = Recorder::encode([...$fields, 'context' => ['_laradar' => 'context too large', 'bytes' => $bytes]]);
-                }
+            if ($bytes > Redactor::MAX_BYTES) {
+                $encoded = Recorder::encode([...$fields, 'context' => ['_laradar' => 'context too large', 'bytes' => $bytes]]);
             }
 
             $this->recorder->add('log', $timestamp, $encoded);

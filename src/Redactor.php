@@ -33,6 +33,9 @@ final class Redactor
     /** Arrays below this many levels are not read. */
     public const int MAX_DEPTH = 8;
 
+    /** The walk stops once this much of a context is certain to be recorded. */
+    public const int MAX_BYTES = 65_536;
+
     /**
      * A key is secret when its name contains one of these, in any case.
      */
@@ -51,6 +54,9 @@ final class Redactor
     /** @var array<string, bool> Whether each name that the current request has used is secret */
     private array $remembered = [];
 
+    /** What the current context takes at least when it is encoded. */
+    private int $bytes = 0;
+
     /**
      * @param  list<string>  $moreNames
      */
@@ -68,14 +74,69 @@ final class Redactor
     }
 
     /**
+     * The context without secrets, or only the start of it when bytes() is more than the maximum.
+     *
      * @param  array<mixed>  $context
      * @return array<mixed>
      */
-    public function redact(array $context, int $depth = 1): array
+    public function redact(array $context): array
+    {
+        // The braces, without the comma that the last value does not have.
+        $this->bytes = 1;
+
+        return $this->values($context, 1);
+    }
+
+    /**
+     * How many bytes of the last context were counted. Text counts with its length before it is made safe, so that
+     * one of many megabytes is never touched.
+     */
+    public function bytes(): int
+    {
+        return $this->bytes;
+    }
+
+    /**
+     * One pattern for all names, grouped by their first letter: most letters of a key then rule out all at once.
+     *
+     * @param  list<string>  $names
+     */
+    private static function pattern(array $names): string
+    {
+        $groups = [];
+
+        foreach ($names as $name) {
+            $name = mb_scrub($name, 'UTF-8');
+            $groups[mb_substr($name, 0, 1, 'UTF-8')][] = preg_quote(mb_substr($name, 1, null, 'UTF-8'), '/');
+        }
+
+        $patterns = [];
+
+        foreach ($groups as $first => $rests) {
+            $patterns[] = preg_quote((string) $first, '/').'(?:'.implode('|', $rests).')';
+        }
+
+        return '/'.implode('|', $patterns).'/iu';
+    }
+
+    /**
+     * An application may log a hundred thousand rows. A copy of them could use up its memory, so this stops early.
+     *
+     * @param  array<mixed>  $context
+     * @return array<mixed>
+     */
+    private function values(array $context, int $depth): array
     {
         $redacted = [];
 
         foreach ($context as $key => $value) {
+            // Text comes with quotes, a name with a colon as well, and each value with a comma.
+            $this->bytes += (is_int($key) ? 1 : strlen($key) + 4) + (is_string($value) ? strlen($value) + 2 : 1);
+
+            if ($this->bytes > self::MAX_BYTES) {
+                break;
+            }
+
             if (is_int($key)) {
                 $redacted[$key] = $this->value($value, $depth);
 
@@ -107,29 +168,6 @@ final class Redactor
     }
 
     /**
-     * One pattern for all names, grouped by their first letter: most letters of a key then rule out all at once.
-     *
-     * @param  list<string>  $names
-     */
-    private static function pattern(array $names): string
-    {
-        $groups = [];
-
-        foreach ($names as $name) {
-            $name = mb_scrub($name, 'UTF-8');
-            $groups[mb_substr($name, 0, 1, 'UTF-8')][] = preg_quote(mb_substr($name, 1, null, 'UTF-8'), '/');
-        }
-
-        $patterns = [];
-
-        foreach ($groups as $first => $rests) {
-            $patterns[] = preg_quote((string) $first, '/').'(?:'.implode('|', $rests).')';
-        }
-
-        return '/'.implode('|', $patterns).'/iu';
-    }
-
-    /**
      * A name that cannot be checked counts as secret.
      */
     private function isSecret(string $name): bool
@@ -143,7 +181,7 @@ final class Redactor
             is_string($value) => Text::clean($value),
             is_float($value) && ! is_finite($value) => is_nan($value) ? 'NAN' : ($value > 0 ? 'INF' : '-INF'),
             $value === null, is_scalar($value) => $value,
-            is_array($value) => $depth < self::MAX_DEPTH ? $this->redact($value, $depth + 1) : '[too deep]',
+            is_array($value) => $depth < self::MAX_DEPTH ? $this->values($value, $depth + 1) : '[too deep]',
             $value instanceof Throwable => $this->exception($value),
             // Copied first, because the application's own date class may override format().
             $value instanceof DateTimeInterface => DateTimeImmutable::createFromInterface($value)->format('Y-m-d\TH:i:s.uP'),
@@ -159,10 +197,12 @@ final class Redactor
     private function exception(Throwable $exception): array
     {
         $location = Location::of($exception);
+        $message = Text::message($exception, ExceptionRecorder::MAX_MESSAGE_BYTES);
+        $this->bytes += strlen($message);
 
         return [
             'class' => get_debug_type($exception),
-            'message' => Text::message($exception, ExceptionRecorder::MAX_MESSAGE_BYTES),
+            'message' => $message,
             'file' => $location->file,
             'line' => $location->line,
         ];

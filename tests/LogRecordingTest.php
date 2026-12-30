@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -85,6 +86,42 @@ it('always writes the context as an object', function (array $context, string $j
     'invalid bytes' => [["k\xB1" => "v\xB1"], '{"k?":"v?"}'],
     'as large as it may be' => [['text' => str_repeat('x', 65_536 - 11)], '{"text":"'.str_repeat('x', 65_536 - 11).'"}'],
     'too large' => [['text' => str_repeat('x', 65_536 - 10)], '{"_laradar":"context too large","bytes":65537}'],
+]);
+
+it('takes a context of any size without harm to the request', function (): void {
+    $output = endFatally($this->directory, '/large-context', memoryLimit: '80M');
+    rename("{$this->directory}/application/storage/laradar", "{$this->directory}/spool");
+
+    expect($output)->toBe('imported')
+        ->and(array_column(records($this->directory), 'type'))->toBe(['log', 'request'])
+        ->and(records($this->directory)[0]['context'])->toMatchArray(['_laradar' => 'context too large'])
+        ->and(records($this->directory)[0]['context']['bytes'])->toBeGreaterThan(65_536);
+});
+
+it('spends little on a large context', function (Closure $context): void {
+    $context = $context();
+    $added = [];
+    Route::get('/hello', function () use ($context, &$added): string {
+        memory_reset_peak_usage();
+        $memory = memory_get_usage();
+        $startedAt = hrtime(true);
+        event(new MessageLogged('info', 'Imported', $context));
+        $added = [(hrtime(true) - $startedAt) / 1e6, (memory_get_peak_usage() - $memory) / 1024 ** 2];
+
+        return 'hello';
+    });
+
+    $this->get('/hello')->assertOk();
+
+    expect(recordsOf($this->directory, 'log')[0]['context'])->toMatchArray(['_laradar' => 'context too large'])
+        ->and($added[0])->toBeLessThan(100)
+        ->and($added[1])->toBeLessThan(5);
+})->with([
+    'many rows' => [fn (): array => ['rows' => array_map(fn (int $id): array => ['id' => $id, 'name' => 'x'], range(1, 200_000))]],
+    'long text' => [fn (): array => ['text' => str_repeat('x', 10 * 1024 ** 2)]],
+    'a long key' => [fn (): array => [str_repeat('x', 10 * 1024 ** 2) => 1]],
+    'many control characters' => [fn (): array => ['text' => str_repeat("\x01", 65_000)]],
+    'many exceptions' => [fn (): array => array_map(fn (): Throwable => new DomainException(str_repeat('x', 5000)), range(1, 1000))],
 ]);
 
 it('cuts a very long message', function (): void {

@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 /*
- * An application of its own that handles one request, which a fatal error ends:
+ * An application of its own that handles one request, which a fatal error ends or might end:
  *
  *     php fatal.php <base path> <uri>
  *
@@ -14,6 +14,7 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Auth\User;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Http\Request;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -39,6 +40,19 @@ Application::configure($base)
         Route::get('/declared-twice/{item}', function () use ($base): void {
             DB::select('select 1');
             require "{$base}/declared-twice.php";
+        });
+
+        Route::get('/large-context', function (): string {
+            $rows = [];
+
+            for ($id = 0; $id < 130_000; $id++) {
+                $rows[] = ['id' => $id];
+            }
+
+            // The event is all that the package sees. Writing the line is up to the application.
+            event(new MessageLogged('info', 'Imported', ['rows' => $rows]));
+
+            return 'imported';
         });
 
         Route::get('/out-of-memory/{item}', function (string $item): void {

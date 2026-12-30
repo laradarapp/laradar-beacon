@@ -117,7 +117,7 @@ function spoolBytes(string $directory): string
  *
  * @param  array<string, string>  $environment
  */
-function endFatally(string $directory, string $uri, bool $enabled = true, array $environment = []): string
+function endFatally(string $directory, string $uri, bool $enabled = true, array $environment = [], string $memoryLimit = '128M'): string
 {
     $base = "{$directory}/application";
 
@@ -136,7 +136,7 @@ function endFatally(string $directory, string $uri, bool $enabled = true, array 
         'LOG_CHANNEL' => 'single',
         'LARADAR_ENABLED' => $enabled ? 'true' : 'false',
         ...$environment,
-    ])->run([PHP_BINARY, '-d', 'display_errors=0', '-d', 'log_errors=0', __DIR__.'/fatal.php', $base, $uri])->output();
+    ])->run([PHP_BINARY, '-d', 'display_errors=0', '-d', 'log_errors=0', '-d', "memory_limit={$memoryLimit}", __DIR__.'/fatal.php', $base, $uri])->output();
 }
 
 /**
