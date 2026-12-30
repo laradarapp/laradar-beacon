@@ -26,7 +26,8 @@ Nothing is recorded unless `LARADAR_ENABLED=true`.
 - Commands and scheduled tasks are recorded by name, never with their arguments or options.
 - What the callbacks after a background task do, such as `then()` and `onSuccess()`, is not recorded. When one of them throws, the task is recorded as failed, with that exception.
 - Jobs of a batch (`Bus::batch()`) on the database queue count as attempts but not as queued, because Laravel does not announce that they are queued.
-- Free text is not redacted: a password written into the *message* of a log line is recorded.
+- Work that a console command dispatches after the response, such as with `dispatchAfterResponse()`, starts a new trace.
+- Free text is not redacted: a password written into the *message* of a log line is recorded. With Laravel's `log` mailer, the application itself writes the address and subject of each mail into a log line, which is recorded as written.
 - The values in a failed query are removed from the messages that Laravel and the database drivers of PHP write. Driver messages that the application copies in another form, such as only a part of one, cannot all be recognised.
 - A request, job, command or task that the application ends with `exit`, `die` or `dd()` leaves no records, except those already written while it ran. That happens every 500 records or 1 MB, and when a record is added more than five seconds after the first one that waits.
 - Log lines below the application's own `LOG_LEVEL` are not recorded, whatever `LARADAR_LOG_LEVEL` says.
