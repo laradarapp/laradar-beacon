@@ -194,14 +194,14 @@ it('does not name a job that is sampled out', function (int $rate, string $text)
     DB::table('jobs')->update(['payload' => str_replace('"displayName":"SampledJob"', '"displayName":"import"', DB::table('jobs')->value('payload'))]);
     $duringTheJob = null;
     Event::listen(JobProcessing::class, function () use (&$duringTheJob): void {
-        $duringTheJob = Text::clean('import');
+        $duringTheJob = Text::clean('import has timed out.');
     });
 
     app('queue.worker')->runNextJob('database', 'default', new WorkerOptions(sleep: 0));
 
     // Once its names are worked out, no text has the other one.
     expect($duringTheJob)->toBe($text);
-})->with([[0, 'import'], [1, 'SampledJob']]);
+})->with([[0, 'import has timed out.'], [1, 'SampledJob has timed out.']]);
 
 it('does not read the user of what is sampled out', function (): void {
     $this->restartBeacon(['sample_requests' => 0]);

@@ -35,6 +35,13 @@ final class Text
 
     private const string CONSOLE_MESSAGE = 'The command could not be run as it was called.';
 
+    /** What follows the display name of a job in Laravel's messages. */
+    private const string TIMED_OUT = ' has timed out.';
+
+    private const string ATTEMPTED_TOO_OFTEN = ' has been attempted too many times.';
+
+    private const array ATTEMPT_ENDINGS = [self::TIMED_OUT, self::ATTEMPTED_TOO_OFTEN];
+
     private const int MIN_WINDOW_BYTES = 65_536;
 
     private const int MAX_LAST_WORD_BYTES = 16_384;
@@ -55,8 +62,10 @@ final class Text
     private static array $jobNames = [];
 
     /**
-     * Call a job by the name it is recorded under in every text from now on. Its display name may be the application's
-     * own text or a whole command line, and Laravel quotes it in messages that the application copies.
+     * From now on, call a job by the name it is recorded under where free text has Laravel's message about it. That quotes
+     * its display name, which may be the application's own text or a whole command line, and applications copy it.
+     *
+     * Only there, because such a name may be an ordinary word.
      *
      * @param  int  $job  What tells the job from others
      */
@@ -69,11 +78,15 @@ final class Text
             return;
         }
 
-        self::$jobNames[$job] = [array_values(array_unique([
-            $displayName,
-            substr((string) json_encode($displayName), 1, -1),
-            substr((string) json_encode($displayName, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), 1, -1),
-        ])), $name];
+        $displayNames = [$displayName];
+
+        foreach ([0, JSON_UNESCAPED_SLASHES, JSON_UNESCAPED_UNICODE, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE] as $flags) {
+            $displayNames[] = substr((string) json_encode($displayName, $flags), 1, -1);
+        }
+
+        self::$jobNames[$job] = [array_values(array_unique($displayNames)), $name];
+        // The longest first, because one may end with another.
+        uasort(self::$jobNames, fn (array $a, array $b): int => strlen($b[0][0]) <=> strlen($a[0][0]));
     }
 
     /**
@@ -95,6 +108,11 @@ final class Text
      */
     public static function clean(string $text, int $maxBytes = PHP_INT_MAX): string
     {
+        // Before anything else, which could leave only a part of such a name.
+        if (self::$jobNames !== []) {
+            $text = self::withoutDisplayNames($text);
+        }
+
         if (strlen($text) > self::MIN_WINDOW_BYTES) {
             $text = self::window($text, $maxBytes);
         }
@@ -129,13 +147,6 @@ final class Text
 
         if (! mb_check_encoding($text, 'UTF-8')) {
             $text = mb_scrub($text, 'UTF-8');
-        }
-
-        if (self::$jobNames !== []) {
-            // Before the other rules, which could leave only a part of such a name.
-            foreach (self::$jobNames as [$displayNames, $name]) {
-                $text = str_replace($displayNames, $name, $text);
-            }
         }
 
         // Nearly every text ends here, and there are many in a request. Every rule needs a slash, a capital letter
@@ -184,6 +195,24 @@ final class Text
         } while (($exception = $exception->getPrevious()) instanceof Throwable);
 
         return null;
+    }
+
+    /**
+     * The whole text is searched, because a display name may be longer than what window() leaves.
+     */
+    private static function withoutDisplayNames(string $text): string
+    {
+        foreach (self::ATTEMPT_ENDINGS as $ending) {
+            if (! str_contains($text, $ending)) {
+                continue;
+            }
+
+            foreach (self::$jobNames as [$displayNames, $name]) {
+                $text = str_replace(array_map(fn (string $displayName): string => $displayName.$ending, $displayNames), $name.$ending, $text);
+            }
+        }
+
+        return $text;
     }
 
     /**
@@ -334,8 +363,8 @@ final class Text
         $class = $error->job instanceof Job ? JobName::of($error->job->payload()) : 'A job';
 
         return self::cut($class.($error instanceof TimeoutExceededException
-            ? ' has timed out.'
-            : ' has been attempted too many times.'), $maxBytes);
+            ? self::TIMED_OUT
+            : self::ATTEMPTED_TOO_OFTEN), $maxBytes);
     }
 
     /**

@@ -37,6 +37,8 @@ beforeEach(function (): void {
     $this->enableBeacon();
 });
 
+afterEach(fn () => Text::forgetJob());
+
 it('records each attempt once, with its outcome', function (Closure $handle, string $outcome, bool $throws, int $attemptsBefore = 0): void {
     dispatch(new RecordedJob($handle, tries: 2));
     DB::table('jobs')->update(['attempts' => $attemptsBefore]);
@@ -325,7 +327,7 @@ it('records no text that the application calls a job by', function (Closure $que
             'class' => MaxAttemptsExceededException::class,
             'message' => "{$attempt['class']} has been attempted too many times.",
         ])
-        ->and(recordsOf($this->directory, 'log')[0]['message'])->toBe("{$attempt['class']} has been attempted too many times.")
+        ->and(array_column(recordsOf($this->directory, 'log'), 'message'))->toContain("{$attempt['class']} has been attempted too many times.")
         ->and(spoolBytes($this->directory))->not->toContain('marker')
         // The application's own log has it, so there was something to keep out.
         ->and(implode('', $this->logLines()))->toContain('marker');
@@ -339,7 +341,6 @@ it('records no such text where the application copies the message of a failure',
     Queue::failing(function (JobFailed $event): void {
         $message = $event->exception->getMessage();
         Log::error("Job failed: {$message}", ['json' => json_encode([$message]), 'trace' => (string) $event->exception]);
-        Cache::get("failures:{$message}");
     });
     app(ExceptionHandler::class)->reportable(fn (MaxAttemptsExceededException $exception) => Log::error("Reported: {$exception->getMessage()}") ?? null);
     $queue();
@@ -351,31 +352,77 @@ it('records no such text where the application copies the message of a failure',
     $messages = array_column(recordsOf($this->directory, 'log'), 'message');
 
     expect($messages)->toContain("Job failed: {$class} has been attempted too many times.", "Reported: {$class} has been attempted too many times.")
-        ->and(array_column(recordsOf($this->directory, 'cache_event'), 'key'))->toContain("failures:{$class} has been attempted too many times.")
         ->and(spoolBytes($this->directory))->not->toContain('marker')
         ->and(implode('', $this->logLines()))->toContain('Job failed: ', 'Reported: ', 'marker');
 
     // The name belongs to that job alone.
-    dispatch(new RecordedJob(fn () => Log::info('import "all" for 7/marker')));
+    dispatch(new RecordedJob(fn () => Log::info('import "all" for 7/marker has timed out.')));
     runNextJob();
 
-    expect(array_column(recordsOf($this->directory, 'log'), 'message'))->toContain('import "all" for 7/marker');
+    expect(array_column(recordsOf($this->directory, 'log'), 'message'))->toContain('import "all" for 7/marker has timed out.');
 })->with([
     'a display name' => [fn () => dispatch(new NamedJob)],
     'the name of a closure' => [fn () => dispatch(fn () => null)->name('marker')],
     'the options of a command' => [fn () => Artisan::queue('orders:export marker --token=marker')],
 ]);
 
+it('records what a job itself logs about its failure', function (): void {
+    dispatch(new NamedJob);
+    DB::table('jobs')->update(['attempts' => 9]);
+
+    runNextJob(maxTries: 1);
+
+    // The first is what its failed() writes, and the other the report.
+    expect(array_column(recordsOf($this->directory, 'log'), 'message'))->toBe([
+        'In failed(): NamedJob has been attempted too many times.',
+        'NamedJob has been attempted too many times.',
+    ])
+        ->and(spoolBytes($this->directory))->not->toContain('marker');
+});
+
+it('records a word as it is although a job is called by it', function (string $displayName): void {
+    dispatch(new WordJob);
+    DB::table('jobs')->update(['payload' => str_replace(
+        '"displayName":"WordJob"',
+        json_encode('displayName').':'.json_encode($displayName),
+        DB::table('jobs')->value('payload'),
+    )]);
+
+    runNextJob();
+
+    expect(recordsOf($this->directory, 'job_attempt')[0]['class'])->toBe('WordJob')
+        ->and(array_column(recordsOf($this->directory, 'query'), 'sql'))->toContain('select 42 as orders')
+        ->and(array_column(recordsOf($this->directory, 'cache_event'), 'key'))->toContain('orders:42', 'orders has timed out.')
+        ->and(recordsOf($this->directory, 'log')[0])->toMatchArray(['message' => 'The orders of 42 were exported', 'context' => ['orders' => 'the 42 orders']])
+        ->and(recordsOf($this->directory, 'exception')[0])->toMatchArray(['class' => 'ExportOfordersFailed', 'message' => 'No orders for 42']);
+})->with(['orders', 'e', '42']);
+
+it('records nothing of a display name that is longer than what is read of a text', function (): void {
+    $displayName = str_repeat('marker ', 12_000);
+    Text::renameJob(1, $displayName, 'SyncStock');
+
+    expect(Text::clean("Job failed: {$displayName} has timed out. Sorry", 8192))->toBe('Job failed: SyncStock has timed out. Sorry')
+        ->and(Text::clean((string) json_encode(["{$displayName} has been attempted too many times."])))
+        ->toBe('["SyncStock has been attempted too many times."]');
+});
+
+it('names the right job when the display name of one ends with that of another', function (): void {
+    Text::renameJob(1, 'orders', 'SyncStock');
+    Text::renameJob(2, 'marker orders', 'ExportOrders');
+
+    expect(Text::clean('marker orders has timed out. orders has timed out.'))->toBe('ExportOrders has timed out. SyncStock has timed out.');
+});
+
 it('forgets the display name of a job within another when it is over', function (): void {
     dispatch(new RecordedJob(function (): void {
         dispatch_sync(new NamedJob);
-        Log::info('import "all" for 7/marker');
+        Log::info('import "all" for 7/marker has timed out.');
     }));
 
     runNextJob();
 
-    expect(recordsOf($this->directory, 'log')[0]['message'])->toBe('import "all" for 7/marker')
-        ->and(Text::clean('import "all" for 7/marker'))->toBe('import "all" for 7/marker');
+    expect(recordsOf($this->directory, 'log')[0]['message'])->toBe('import "all" for 7/marker has timed out.')
+        ->and(Text::clean('import "all" for 7/marker has timed out.'))->toBe('import "all" for 7/marker has timed out.');
 });
 
 it('records only the attempts of a batch on a database queue', function (): void {
@@ -458,6 +505,23 @@ final class NamedJob implements ShouldQueue
 
     public function failed(Throwable $exception): void
     {
-        Log::error($exception->getMessage());
+        Log::error("In failed(): {$exception->getMessage()}");
     }
 }
+
+final class WordJob implements ShouldQueue
+{
+    use Queueable;
+
+    public function handle(): void
+    {
+        DB::select('select 42 as orders');
+        Cache::get('orders:42');
+        // Not free text, so not even where it reads like Laravel's message.
+        Cache::get('orders has timed out.');
+        Log::info('The orders of 42 were exported', ['orders' => 'the 42 orders']);
+        report(new ExportOfordersFailed('No orders for 42'));
+    }
+}
+
+final class ExportOfordersFailed extends Exception {}
