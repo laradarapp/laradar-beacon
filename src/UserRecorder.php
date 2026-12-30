@@ -8,6 +8,10 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\Auth;
 use Throwable;
 
+use function is_float;
+use function is_int;
+use function is_string;
+
 /**
  * Knows the signed-in user, but only one that the application has already looked up: asking for any other
  * could make a query.

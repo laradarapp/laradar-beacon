@@ -6,7 +6,7 @@ namespace Laradar\Beacon;
 
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
-use Illuminate\Routing\Router;
+use Illuminate\Support\Facades\Route as RouteFacade;
 
 use function in_array;
 
@@ -33,9 +33,9 @@ final readonly class RequestRecord
         private string $path,
     ) {}
 
-    public static function of(Request $request, Router $router): self
+    public static function of(Request $request): self
     {
-        $route = self::route($request, $router);
+        $route = self::route($request);
 
         return new self(
             method: self::method($request),
@@ -78,7 +78,7 @@ final readonly class RequestRecord
      * on the spot, with the raw path as its pattern. Such a route responds to OPTIONS alone and is not
      * in the collection. Patterns are compared, because cached routes are not always the same objects.
      */
-    private static function route(Request $request, Router $router): ?Route
+    private static function route(Request $request): ?Route
     {
         $route = $request->route();
 
@@ -86,7 +86,7 @@ final readonly class RequestRecord
             return $route instanceof Route ? $route : null;
         }
 
-        foreach ($router->getRoutes()->get('OPTIONS') as $registered) {
+        foreach (RouteFacade::getRoutes()->get('OPTIONS') as $registered) {
             if ($registered->uri() === $route->uri() && $registered->getDomain() === $route->getDomain()) {
                 return $route;
             }

@@ -7,6 +7,9 @@ namespace Laradar\Beacon;
 use Illuminate\Database\Events\QueryExecuted;
 use Throwable;
 
+use function max;
+use function round;
+
 /**
  * Records each database query that succeeded. Never touch the event's bindings here.
  */
@@ -24,10 +27,6 @@ final readonly class QueryRecorder
     public function queryExecuted(QueryExecuted $event): void
     {
         try {
-            if (! $this->recorder->isRecording()) {
-                return;
-            }
-
             $duration = max(0, (int) round($event->time * 1000));
 
             $this->recorder->add('query', Recorder::now() - $duration, [

@@ -70,7 +70,15 @@ it('records the fields and types of the format', function (): void {
 
 it('writes every type exactly as the format specifies', function (): void {
     foreach (explode("\n", rtrim(formatFixture('chunk-all-types.ndjson').formatFixture('chunk-requests.ndjson'), "\n")) as $line) {
-        expect(Recorder::encode((array) json_decode($line)))->toBe("{$line}\n");
+        $record = (array) json_decode($line);
+
+        expect(Recorder::line(
+            $record['type'],
+            $record['timestamp'],
+            $record['trace_id'],
+            $record['execution_id'],
+            array_slice($record, 5),
+        ))->toBe("{$line}\n");
     }
 });
 

@@ -7,6 +7,10 @@ namespace Laradar\Beacon;
 use Throwable;
 
 use function dirname;
+use function in_array;
+use function str_starts_with;
+use function strlen;
+use function substr;
 
 /**
  * Where in the application's own code an exception comes from.

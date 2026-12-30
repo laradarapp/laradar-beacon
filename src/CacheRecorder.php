@@ -41,10 +41,6 @@ final readonly class CacheRecorder
     public function cacheUsed(CacheEvent $event): void
     {
         try {
-            if (! $this->recorder->isRecording()) {
-                return;
-            }
-
             $key = (string) $event->key;
 
             $this->recorder->add('cache_event', Recorder::now(), [

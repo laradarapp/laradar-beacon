@@ -8,6 +8,13 @@ use Illuminate\Database\QueryException;
 use Illuminate\Log\Events\MessageLogged;
 use Throwable;
 
+use function array_slice;
+use function in_array;
+use function is_array;
+use function is_string;
+use function str_starts_with;
+use function strlen;
+
 /**
  * Records the log lines of the application, from a minimum level on, with their context.
  */
@@ -79,7 +86,7 @@ final readonly class LogRecorder
         }
 
         $redacted = (object) $this->redactor->redact($context);
-        $bytes = strlen(Recorder::encode($redacted)) - 1;
+        $bytes = strlen(Recorder::encode($redacted));
 
         return $bytes > self::MAX_CONTEXT_BYTES
             ? (object) ['_laradar' => 'context too large', 'bytes' => $bytes]

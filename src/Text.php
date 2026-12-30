@@ -7,6 +7,12 @@ namespace Laradar\Beacon;
 use Illuminate\Database\QueryException;
 use Throwable;
 
+use function mb_check_encoding;
+use function preg_match;
+use function str_contains;
+use function strlen;
+use function substr;
+
 /**
  * Makes text safe to record. Every text that the application supplies goes through here.
  */
@@ -21,6 +27,14 @@ final class Text
     {
         if (! mb_check_encoding($text, 'UTF-8')) {
             $text = mb_scrub($text, 'UTF-8');
+        }
+
+        // Nearly every text ends here, and there are many in a request.
+        if (strlen($text) <= $maxBytes
+            && ! str_contains($text, '://')
+            && ! str_contains($text, 'SQLSTATE[')
+            && ! str_contains($text, ' (Connection: ')) {
+            return $text;
         }
 
         return self::cut(self::withoutUrls(self::withoutDatabaseValues($text)), $maxBytes);
@@ -66,10 +80,7 @@ final class Text
      */
     private static function withoutDatabaseValues(string $text): string
     {
-        if (str_contains($text, 'SQLSTATE[')) {
-            $text = (string) preg_replace('/(SQLSTATE\[(?:\w{1,10}\])?).*/s', '$1', $text, 1);
-        }
-
+        $text = (string) preg_replace('/(SQLSTATE\[(?:\w{1,10}\])?).*/s', '$1', $text, 1);
         $end = strpos($text, ' (Connection: ');
 
         return $end === false ? $text : substr($text, 0, $end);
@@ -80,10 +91,6 @@ final class Text
      */
     private static function withoutUrls(string $text): string
     {
-        if (! str_contains($text, '://')) {
-            return $text;
-        }
-
         // Possessive and only from the start of a word, so that a long text takes one pass.
         return (string) preg_replace_callback(
             '~(?<![a-z0-9+.\-])([a-z0-9+.\-]*+)://([^\x00-\x20"<>]*+)~i',

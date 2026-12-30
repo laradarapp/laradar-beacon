@@ -11,6 +11,9 @@ use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use Throwable;
 
+use function hrtime;
+use function intdiv;
+
 /**
  * Middleware for Laravel's HTTP client that records every attempt and every redirect as a request of its own.
  *
