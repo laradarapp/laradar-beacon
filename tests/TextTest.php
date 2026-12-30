@@ -12,6 +12,7 @@ use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Queue\MaxAttemptsExceededException;
 use Illuminate\Queue\TimeoutExceededException;
 use Illuminate\Support\Facades\DB;
+use Laradar\Beacon\Redactor;
 use Laradar\Beacon\Text;
 use Symfony\Component\Console\Exception\CommandNotFoundException;
 use Symfony\Component\Process\Exception\ProcessTimedOutException as SymfonyProcessTimedOutException;
@@ -218,6 +219,53 @@ it('rebuilds the message of a process that ran out of time, however long its com
         ->and(Text::message(new ProcessTimedOutException($timeout, new ProcessResult($timeout->getProcess())), 8192))->toBe($message);
 });
 
+it('takes no longer for a text that repeats what a rule looks for', function (string $start, string $repeated): void {
+    $text = $start.substr(str_repeat($repeated, 31 * 1024), 0, 31 * 1024).' /';
+    $redactor = new Redactor;
+
+    // The best of several, because other work of the machine only ever adds to it.
+    $milliseconds = fn (Closure $clean): float => min(array_map(function () use ($clean): float {
+        $startedAt = hrtime(true);
+        $clean();
+
+        return (hrtime(true) - $startedAt) / 1_000_000;
+    }, range(1, 3)));
+
+    expect($milliseconds(fn () => Text::clean($text, 8192)))->toBeLessThan(20.0)
+        ->and($milliseconds(fn () => $redactor->redact(['text' => $text])))->toBeLessThan(20.0)
+        // Nor does the rule give up, which would leave nothing.
+        ->and(Text::clean($text))->not->toBe('');
+})->with([
+    'a command' => ['', 'The command "'],
+    'a command in JSON' => ['', 'The command \\"'],
+    'a command without its quote' => ['', 'The command '],
+    'a command with backslashes' => ['The command "', '\\'],
+    'a process' => ['', 'The process "'],
+    'a process with backslashes' => ['The process "', '\\'],
+    'the end of a process' => ['The process "', '" exceeded the timeout of 1'],
+    'a scheduled command' => ['', 'Scheduled command ['],
+    'the end of a scheduled command' => ['Scheduled command [', '] failed with exit code '],
+    'arguments' => ['', 'No arguments expected for "'],
+    'too many arguments' => ['', 'Too many arguments to "a" command, '],
+    'a route' => ['', 'The route a could not '],
+    'a route of one word' => ['The route ', 'a'],
+    'a method' => ['', 'method is not supported for route '],
+    'a response' => ['', 'HTTP request returned status code 1'],
+    'a response of Guzzle' => ['', 'resulted in a '],
+    'a closure' => ['', 'laravel-serializable-closure'],
+    'a database error' => ['', 'SQLSTATE'],
+    'a duplicate' => ['', 'Duplicate entry'],
+    'a detail' => ['', 'DETAIL'],
+    'a connection' => ['', ' (Connection'],
+    'schemes' => ['', 'http:'],
+    'a scheme' => ['', 'a'],
+    'addresses' => ['', 'http://a@'],
+    'credentials' => ['http://', 'a@'],
+    'an address in JSON' => ['http:', '\\'],
+    'paths' => ['', '\\/'],
+    'names' => ['', 'The '],
+]);
+
 it('cuts what is long or only looks like the message of a process', function (string $text, string $clean): void {
     expect(Text::clean($text, 8192))->toBe($clean);
 })->with([
@@ -226,6 +274,10 @@ it('cuts what is long or only looks like the message of a process', function (st
     'an output that repeats the ending' => ['The command "false marker" failed. Output: marker" failed. marker', 'The command "false" failed.'],
     'another sentence' => ['The command "orders:export" does not exist.', 'The command "orders:export" does not exist.'],
 ]);
+
+it('keeps the backslashes before the ending of a process message', function (): void {
+    expect(Text::clean('{"message":"The command \\"false marker\\" failed. Output"}'))->toBe('{"message":"The command \\"false\\" failed.');
+});
 
 it('keeps the values of an array bound by mistake out of a copied message', function (): void {
     try {

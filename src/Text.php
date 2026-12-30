@@ -275,13 +275,16 @@ final class Text
      * The messages of a failed process and of one that ran out of time, where they were copied. What it printed follows
      * the first of them, and a trace that quotes the command line may follow both, so all of that goes. Without an
      * ending it is a command line that window() cut, or another sentence that starts the same.
+     *
+     * Only the first such start is tried: where that has no ending, no later one has. Nor is an ending looked for within
+     * a run of backslashes. Otherwise a text that repeats either would take a time that grows with its square.
      */
     private static function withoutProcess(string $text): string
     {
         return (string) preg_replace_callback(
             [
-                '/(The command \\\\*+")(?:(.*)(\\\\*+" failed\.).*|(.{32768,}))/s',
-                '/(The process \\\\*+")(?:(.*)(\\\\*+" exceeded the timeout of [\d.]*+ seconds\.).*|(.{32768,}))/s',
+                '/\A((?>.*?The command \\\\*+"))(?:(.*)(?<!\\\\)(\\\\*+" failed\.).*|(.{32768,}))/s',
+                '/\A((?>.*?The process \\\\*+"))(?:(.*)(?<!\\\\)(\\\\*+" exceeded the timeout of [\d.]*+ seconds\.).*|(.{32768,}))/s',
             ],
             fn (array $line): string => $line[1].CommandName::inShell($line[4] ?? $line[2]).($line[3] ?? ''),
             $text,
