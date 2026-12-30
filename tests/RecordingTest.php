@@ -485,6 +485,20 @@ it('leaves the response alone when the log is broken too', function (): void {
     expect($this->faultMarkers("{$this->directory}/spool"))->toHaveCount(1);
 });
 
+it('records a request that a fatal error ends while the package reads', function (): void {
+    $recorder = separateRecorder($this->app, $this->directory);
+    Route::get('/hello', function () use ($recorder): string {
+        $recorder->fatalErrorReported();
+        $recorder->quietly(fn () => $recorder->processEnded());
+
+        return 'hello';
+    });
+
+    $this->get('/hello')->assertOk();
+
+    expect(recordsOf("{$this->directory}/separate", 'request')[0]['status'])->toBe(500);
+});
+
 /**
  * A recorder for records of the test's own choice, beside the package's, with its spool under separate/.
  */

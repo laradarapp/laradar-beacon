@@ -157,3 +157,12 @@ it('remembers few names, and no long ones', function (): void {
     expect(rememberedNames($redactor))->toHaveCount(500)
         ->and($redactor->redact(['key 600' => 1, 'last token' => 'marker']))->toBe(['key 600' => 1, 'last token' => '[redacted]']);
 });
+
+it('counts each context by itself', function (): void {
+    $redactor = new Redactor;
+    $redactor->redact(['text' => str_repeat('x', 100_000)]);
+
+    expect($redactor->bytes())->toBeGreaterThan(100_000)
+        ->and($redactor->redact(['text' => 'x']))->toBe(['text' => 'x'])
+        ->and($redactor->bytes())->toBe(strlen('{"text":"x"}'));
+});

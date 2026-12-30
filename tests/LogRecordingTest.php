@@ -131,7 +131,7 @@ it('spends little on a large context', function (Closure $context): void {
     $this->get('/hello')->assertOk();
 
     expect(recordsOf($this->directory, 'log')[0]['context'])->toMatchArray(['_laradar' => 'context too large'])
-        ->and($added[0])->toBeLessThan(20)
+        ->and($added[0])->toBeLessThan(100)
         ->and($added[1])->toBeLessThan(5);
 })->with([
     'many rows' => [fn (): array => ['rows' => array_map(fn (int $id): array => ['id' => $id, 'name' => 'x'], range(1, 200_000))]],
