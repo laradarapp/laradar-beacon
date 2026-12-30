@@ -216,7 +216,9 @@ final class Recorder
 
         if ($type !== self::REQUEST) {
             // The process may fork, and both sides must then have the same ids. Those of a request are made when they
-            // are needed, which is mostly after the response.
+            // are needed, which is mostly after the response. That does not cover a request that forks before: its child
+            // gets ids of its own. This is accepted, because forking a web request is rare, as the child shares the
+            // connections of its parent, and making the ids any earlier costs every request the time that this saves.
             $this->currentTraceId();
             $this->currentExecutionId();
         }
