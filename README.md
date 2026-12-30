@@ -23,7 +23,8 @@ Nothing is recorded unless `LARADAR_ENABLED=true`.
 - A request, job, command or task is recorded with everything that happens in it, or not at all. Sampling requests therefore also hides the exceptions of those left out, and the jobs that they queued do not count as queued. A job that a worker runs is decided on by itself, and so is the command of a scheduled task.
 - Laradar shows counts as they were recorded and does not scale them up: at `0.1`, about a tenth of the requests are counted. A share that is not a number from `0` to `1` counts as `1`.
 - `LARADAR_IGNORE` leaves out records of one type only. What happens in an ignored request, job, command or task is still recorded.
-- Commands and scheduled tasks are recorded by name, never with their arguments or options.
+- Commands and scheduled tasks are recorded by name, never with their arguments or options. The next point has the one exception.
+- Laravel's message about a job that timed out or was attempted too many times quotes the job's display name. In messages and log contexts it is replaced by the name the job is recorded under, but not in a cache key or another identifier: an application that puts the message there has the raw display name recorded. For `Artisan::queue()` that is the whole command line, with its arguments and options.
 - What the callbacks after a background task do, such as `then()` and `onSuccess()`, is not recorded. When one of them throws, the task is recorded as failed, with that exception.
 - Jobs of a batch (`Bus::batch()`) on the database queue count as attempts but not as queued, because Laravel does not announce that they are queued.
 - Work that a console command dispatches after the response, such as with `dispatchAfterResponse()`, starts a new trace.
