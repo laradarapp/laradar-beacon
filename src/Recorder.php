@@ -211,9 +211,6 @@ final class Recorder
                 return;
             }
 
-            // The error may have come while reading.
-            $this->isReading = false;
-
             // PHP may be out of memory, so what is ready goes first and as it is.
             $this->attempt($this->write(...));
             $this->addRequest($startedAt, $endedAt = Carbon::now(), $this->currentRequest(), 500);
