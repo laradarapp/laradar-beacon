@@ -27,4 +27,4 @@ so times are pessimistic.
 
 **The time in the request is over budget.** Repeated runs gave 0.27 to 0.29 ms and 1.24 to 1.47 ms, and one that was
 disturbed 2.10 ms. Under the same load, listeners that only encode the same records, without making their text safe or
-redacting anything, took about 0.5 to 0.6 ms for 500.
+redacting anything, took about 0.6 ms for 500.
