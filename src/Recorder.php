@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Laradar\Beacon;
 
+use Closure;
 use Illuminate\Foundation\Http\Kernel;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -19,6 +20,8 @@ use Throwable;
  */
 final class Recorder
 {
+    private const array FATAL_ERRORS = [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR];
+
     private ?string $traceId = null;
 
     private ?string $executionId = null;
@@ -27,6 +30,8 @@ final class Recorder
     private string $lines = '';
 
     private ?Carbon $respondedAt = null;
+
+    private bool $endedFatally = false;
 
     public function __construct(
         private readonly Kernel $kernel,
@@ -100,32 +105,62 @@ final class Recorder
      */
     public function requestTerminated(Carbon $startedAt, Request $request, Response $response): void
     {
-        try {
-            $this->spool->measure();
-        } catch (Throwable $fault) {
-            // No reason to lose the records.
-            $this->faults->report($fault);
-        }
-
-        try {
-            if ($this->recordsRequests && $this->respondedAt instanceof Carbon) {
-                $this->addRequest($startedAt, $this->respondedAt, $request, $response->getStatusCode());
-            }
-        } catch (Throwable $fault) {
-            $this->faults->report($fault);
-        }
-
-        try {
-            $this->write();
-        } catch (Throwable $fault) {
-            $this->faults->report($fault);
-        }
+        // When one step fails, that is no reason to lose the records.
+        $this->attempt(fn () => $this->spool->measure());
+        $this->attempt(fn () => $this->respondedAt instanceof Carbon
+            ? $this->addRequest($startedAt, $this->respondedAt, $request, $response->getStatusCode())
+            : null);
+        $this->attempt($this->write(...));
 
         $this->forget();
     }
 
+    /**
+     * Note that PHP is ending the request with a fatal error.
+     */
+    public function fatalErrorReported(): void
+    {
+        $this->endedFatally = true;
+    }
+
+    /**
+     * Write the records of a request that a fatal error has ended. Laravel has reported the error by now.
+     */
+    public function processEnded(): void
+    {
+        try {
+            $startedAt = $this->kernel->requestStartedAt();
+
+            // A warning silenced since then replaces the last error, so that alone does not tell.
+            if (! $startedAt instanceof Carbon
+                || ! $this->endedFatally && ! in_array(error_get_last()['type'] ?? null, self::FATAL_ERRORS, true)) {
+                return;
+            }
+
+            // PHP may be out of memory, so what is ready goes first and as it is.
+            $this->attempt($this->write(...));
+            $this->addRequest($startedAt, Carbon::now(), $this->kernel->getApplication()->make('request'), 500);
+            $this->write();
+        } catch (Throwable $fault) {
+            $this->faults->report($fault);
+        }
+    }
+
+    private function attempt(Closure $step): void
+    {
+        try {
+            $step();
+        } catch (Throwable $fault) {
+            $this->faults->report($fault);
+        }
+    }
+
     private function addRequest(Carbon $startedAt, Carbon $endedAt, Request $request, int $status): void
     {
+        if (! $this->recordsRequests) {
+            return;
+        }
+
         $timestamp = $this->microseconds($startedAt);
 
         $this->add('request', $timestamp, RequestRecord::of($request, $this->kernel->getApplication()->make('router'))->fields(
@@ -135,10 +170,16 @@ final class Recorder
         ));
     }
 
+    /**
+     * Write what waits as one chunk. It is let go first, so that a failure loses it but never repeats it.
+     */
     private function write(): void
     {
-        if ($this->lines !== '') {
-            $this->spool->write($this->lines);
+        $lines = $this->lines;
+        $this->lines = '';
+
+        if ($lines !== '') {
+            $this->spool->write($lines);
         }
     }
 
@@ -148,6 +189,7 @@ final class Recorder
         $this->executionId = null;
         $this->lines = '';
         $this->respondedAt = null;
+        $this->endedFatally = false;
     }
 
     private function microseconds(Carbon $time): int

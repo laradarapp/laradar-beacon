@@ -13,6 +13,7 @@ use Illuminate\Foundation\Http\Events\RequestHandled;
 use Illuminate\Foundation\Http\Kernel;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Support\ServiceProvider;
+use Symfony\Component\ErrorHandler\Error\FatalError;
 use Throwable;
 
 final class BeaconServiceProvider extends ServiceProvider
@@ -72,17 +73,23 @@ final class BeaconServiceProvider extends ServiceProvider
             });
         }
 
-        if (! in_array('exception', $ignored, true)) {
-            $this->whenResolved(ExceptionHandlerContract::class, function (ExceptionHandlerContract $handler) use ($recorder, $faults, $user): void {
-                if ($handler instanceof ExceptionHandler) {
-                    $handler->reportable((new ExceptionRecorder($recorder, $faults, $user))->exceptionReported(...));
-                }
-            });
-        }
+        $this->whenResolved(ExceptionHandlerContract::class, function (ExceptionHandlerContract $handler) use ($recorder, $faults, $user, $ignored): void {
+            if (! $handler instanceof ExceptionHandler) {
+                return;
+            }
+
+            $handler->reportable(fn (FatalError $error) => $recorder->fatalErrorReported());
+
+            if (! in_array('exception', $ignored, true)) {
+                $handler->reportable((new ExceptionRecorder($recorder, $faults, $user))->exceptionReported(...));
+            }
+        });
 
         // Handlers run when a request took longer than the threshold, and every request must count,
         // even one during which the system clock was set back.
         $kernel->whenRequestLifecycleIsLongerThan(-INF, $recorder->requestTerminated(...));
+
+        register_shutdown_function($recorder->processEnded(...));
     }
 
     private function spoolWriter(): SpoolWriter
