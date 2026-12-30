@@ -31,6 +31,16 @@ it('records a request that ran out of memory whatever took it', function (int $b
     expect(array_column(records($this->directory), 'type'))->toBe(['query', 'exception', 'log', 'request']);
 })->with([44, 91, 274, 575, 1207, 2537]);
 
+it('writes all that waits after a fatal error, in small parts', function (): void {
+    endFatally($this->directory, '/many-queries/7');
+    rename("{$this->directory}/application/storage/laradar", "{$this->directory}/spool");
+
+    expect(array_column(recordsOf($this->directory, 'query'), 'sql'))->toBe(array_map(fn (int $query): string => "select {$query}", range(0, 399)))
+        ->and(array_map(filesize(...), glob("{$this->directory}/spool/ready/*")))->each->toBeLessThan(32_768)
+        ->and(recordsOf($this->directory, 'exception'))->toHaveCount(1)
+        ->and(recordsOf($this->directory, 'request'))->toHaveCount(1);
+});
+
 it('runs no code of the application to read the user', function (string $attribute, string $name): void {
     endFatally($this->directory, '/declared-twice/7', environment: [
         'SIGNED_IN' => 'resolved',

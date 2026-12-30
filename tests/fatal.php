@@ -55,6 +55,15 @@ Application::configure($base)
             require "{$base}/declared-twice.php";
         });
 
+        Route::get('/many-queries/{item}', function (): void {
+            for ($query = 0; $query < 400; $query++) {
+                DB::select("select {$query}");
+            }
+
+            ini_set('memory_limit', (string) (memory_get_usage(true) + 8 * 1024 ** 2));
+            str_repeat('x', 1024 ** 3);
+        });
+
         Route::get('/small-pieces/{item}', function (string $item): void {
             DB::select('select 1');
             ini_set('memory_limit', (string) (memory_get_usage(true) + 4 * 1024 ** 2));

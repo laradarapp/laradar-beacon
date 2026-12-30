@@ -8,6 +8,8 @@ use Closure;
 use Ramsey\Uuid\Uuid;
 use Throwable;
 
+use function array_key_first;
+use function array_key_last;
 use function in_array;
 use function is_string;
 use function json_encode;
@@ -19,17 +21,17 @@ use function substr;
  * Collects the records of one execution at a time, and writes them when it ends. Those of a very large one are
  * written in parts, so that they never take much memory.
  *
- * Records are encoded when they are added. The memory in use is then the bytes that wait to be written,
- * and nothing here keeps an object of the application alive.
+ * Records are encoded when they are added, or when they are written if they are small and hold plain values. Both keep
+ * the memory in use close to the bytes that are written, and nothing here keeps an object of the application alive.
  */
 final class Recorder
 {
     public const string REQUEST = 'request';
 
+    public const int RECORDING = 1;
+
     /** Nothing runs that is recorded. */
     private const int IDLE = 0;
-
-    private const int RECORDING = 1;
 
     /** The execution is over and written, but Laravel may still report what ended it. */
     private const int ENDING = 3;
@@ -52,13 +54,23 @@ final class Recorder
 
     private const int MAX_BYTES = 1024 ** 2;
 
+    /** After a fatal error the parts are this small, because there may be no memory to put a large one together. */
+    private const int MAX_BYTES_AFTER_FATAL_ERROR = 16_384;
+
+    /** A record with more text is encoded at once. After a fatal error there may be little memory left to do it. */
+    private const int MAX_WAITING_BYTES = 1024;
+
+    /** About what a line takes besides the text of its record. */
+    private const int LINE_BYTES = 200;
+
     /** The same once the first record that waits is older than this when another is added. */
     private const int MAX_WAIT_NANOSECONDS = 5_000_000_000;
 
     /** How finely a share of executions can be given. */
     private const int RATE_STEPS = 1_000_000;
 
-    private int $state = self::IDLE;
+    /** Only to be read outside. What runs for most records of a request compares it, which spares a call of isRecording(). */
+    public int $state = self::IDLE;
 
     /** What reading interrupted. */
     private int $stateBefore = self::IDLE;
@@ -83,11 +95,17 @@ final class Recorder
     /** Empty when nothing of the execution is recorded. */
     private string $executionId = '';
 
-    /** The records that wait to be written, one per line. */
-    private string $lines = '';
+    /** @var array<int, string|array{0: RecordEncoder, ...}> The records that wait to be written: lines, and records that are not encoded yet */
+    private array $waiting = [];
 
     /** How many they are. */
     private int $count = 0;
+
+    /** About how many bytes they take. */
+    private int $bytes = 0;
+
+    /** How often what waits was written. */
+    private int $writes = 0;
 
     /** When the first of them was added, on the clock that is never set. */
     private int $waitingSince = 0;
@@ -131,7 +149,15 @@ final class Recorder
      */
     public static function now(): int
     {
-        return (int) (microtime(true) * 1_000_000);
+        return self::microseconds(microtime(true));
+    }
+
+    /**
+     * What microtime(true) gave, in microseconds.
+     */
+    public static function microseconds(float $time): int
+    {
+        return (int) ($time * 1_000_000);
     }
 
     /**
@@ -302,8 +328,8 @@ final class Recorder
     {
         // This runs for every record, so the usual case takes one comparison.
         if ($this->state !== self::RECORDING) {
-            if ($this->isEnding()) {
-                $this->addLate($type, $timestamp, $fields);
+            if (in_array($type, self::LATE_TYPES, true) && $this->isEnding()) {
+                $this->writeLate(self::line($type, $timestamp, $this->traceId, $this->executionId, $fields));
             }
 
             if (! $this->isRunning() || $this->state !== self::RECORDING) {
@@ -311,7 +337,36 @@ final class Recorder
             }
         }
 
-        $this->lines .= self::line($type, $timestamp, $this->traceId, $this->executionId, $fields);
+        $line = self::line($type, $timestamp, $this->traceId, $this->executionId, $fields);
+        $this->keep($line, strlen($line));
+    }
+
+    /**
+     * Keep a record until it is written, which is now when enough of them wait or the first has waited for long.
+     *
+     * This runs for most records of a request, so it calls nothing that the usual case does not need.
+     *
+     * @param  string|array{0: RecordEncoder, ...}  $record  A line, or what its encoder makes one of
+     * @param  int  $bytes  The length of the line, or of all text that is in the array
+     */
+    public function keep(string|array $record, int $bytes): void
+    {
+        if ($this->state !== self::RECORDING) {
+            return;
+        }
+
+        if (is_string($record)) {
+            $this->keepLine($record);
+        } elseif ($bytes > self::MAX_WAITING_BYTES) {
+            $record = $record[0]->line($record, $this->traceId, $this->executionId);
+            $bytes = strlen($record);
+            $this->keepLine($record);
+        } else {
+            $this->waiting[] = $record;
+            $bytes += self::LINE_BYTES;
+        }
+
+        $this->bytes += $bytes;
         $now = hrtime(true);
 
         if ($this->count++ === 0) {
@@ -319,7 +374,7 @@ final class Recorder
         }
 
         if ($this->count >= self::MAX_RECORDS
-            || strlen($this->lines) >= self::MAX_BYTES
+            || $this->bytes >= self::MAX_BYTES
             || $now - $this->waitingSince > self::MAX_WAIT_NANOSECONDS) {
             $this->write(mayMeasure: $this->type !== self::REQUEST);
         }
@@ -410,6 +465,9 @@ final class Recorder
                 return;
             }
 
+            $this->endedFatally = true;
+            gc_mem_caches();
+
             $mayMeasure = $this->type !== self::REQUEST;
 
             // PHP may be out of memory, so what is ready goes first and as it is.
@@ -431,8 +489,9 @@ final class Recorder
         $this->ended = null;
         $this->traceId = '';
         $this->executionId = '';
-        $this->lines = '';
+        $this->waiting = [];
         $this->count = 0;
+        $this->bytes = 0;
         $this->endedFatally = false;
         $this->redactor->forget();
         Text::forgetJob();
@@ -449,30 +508,39 @@ final class Recorder
     }
 
     /**
-     * Take what Laravel reports once an execution is over.
-     *
-     * @param  array<string, mixed>|string  $fields
+     * Write what Laravel reports once an execution is over: an exception, or a log line.
      */
-    private function addLate(string $type, int $timestamp, array|string $fields): void
+    private function writeLate(string $line): void
     {
-        if (in_array($type, self::LATE_TYPES, true)) {
-            $this->lines = self::line($type, $timestamp, $this->traceId, $this->executionId, $fields);
-            $this->write(mayMeasure: true);
+        $this->waiting = [$line];
+        $this->write(mayMeasure: true);
+    }
+
+    /**
+     * Lines that follow each other are one text, so that putting a chunk together takes no second copy of them.
+     */
+    private function keepLine(string $line): void
+    {
+        $last = array_key_last($this->waiting);
+
+        if ($last !== null && is_string($this->waiting[$last])) {
+            $this->waiting[$last] .= $line;
+        } else {
+            $this->waiting[] = $line;
         }
     }
 
     /**
-     * Write what waits as one chunk. It is let go first, so that a failure loses it but never repeats it.
+     * Write what waits, as one chunk unless encoding made it too large for that.
+     *
+     * Each part is let go before it is written, so that a failure loses it but never repeats it. Until then its records
+     * stay where they are: encoding them may be what uses up the memory, and they are then written after that error.
      *
      * @param  bool  $mayMeasure  Never before a response has been sent: counting a large spool takes long enough to notice
      */
     private function write(bool $mayMeasure): void
     {
-        $lines = $this->lines;
-        $this->lines = '';
-        $this->count = 0;
-
-        if ($lines === '') {
+        if ($this->waiting === []) {
             return;
         }
 
@@ -481,6 +549,60 @@ final class Recorder
             $this->attempt($this->spool->measure(...));
         }
 
-        $this->spool->write($lines);
+        $write = ++$this->writes;
+        $maxBytes = $this->endedFatally ? self::MAX_BYTES_AFTER_FATAL_ERROR : self::MAX_BYTES;
+        $first = (int) array_key_first($this->waiting);
+        $last = (int) array_key_last($this->waiting);
+        $lines = '';
+
+        for ($number = $first; $number <= $last; $number++) {
+            $record = $this->waiting[$number] ?? '';
+            $lines .= is_string($record) ? $record : $this->encoded($record);
+
+            // A signal may have come in between, and its handler has then written them all.
+            if ($this->writes !== $write) {
+                return;
+            }
+
+            if ($number < $last && strlen($lines) < $maxBytes) {
+                continue;
+            }
+
+            // One by one, because a copy of the list would take memory.
+            for (; $first <= $number; $first++) {
+                unset($this->waiting[$first]);
+            }
+
+            $part = $lines;
+            $lines = '';
+
+            if ($part !== '') {
+                $this->attempt(fn () => $this->spool->write($part));
+            }
+        }
+
+        if ($this->waiting === []) {
+            // The numbers start again.
+            $this->waiting = [];
+        }
+
+        $this->count = 0;
+        $this->bytes = 0;
+    }
+
+    /**
+     * A record that cannot be encoded is no reason to lose the others.
+     *
+     * @param  array{0: RecordEncoder, ...}  $record
+     */
+    private function encoded(array $record): string
+    {
+        try {
+            return $record[0]->line($record, $this->traceId, $this->executionId);
+        } catch (Throwable $fault) {
+            $this->faults->report($fault);
+
+            return '';
+        }
     }
 }

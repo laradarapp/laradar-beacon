@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Http\Kernel;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Http\Events\RequestHandled;
 use Illuminate\Http\Request;
@@ -13,6 +14,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Laradar\Beacon\FaultLog;
+use Laradar\Beacon\RecordEncoder;
 use Laradar\Beacon\Recorder;
 use Laradar\Beacon\Redactor;
 use Laradar\Beacon\RequestRecorder;
@@ -197,6 +199,53 @@ it('keeps chunks to a megabyte and one record', function (): void {
         ->each->toBeGreaterThanOrEqual(1024 ** 2)->toBeLessThan(1024 ** 2 + 31_000)
         ->and($last)->toBeLessThan(1024 ** 2)
         ->and(records($this->directory))->toHaveCount(101);
+});
+
+it('keeps chunks to a megabyte when their text grows as it is encoded', function (): void {
+    useDatabase();
+    Route::get('/report', function (): string {
+        for ($query = 1; $query <= 400; $query++) {
+            event(new QueryExecuted(str_repeat("\x01", 1000).$query, [], 1.0, DB::connection()));
+        }
+
+        return 'report';
+    });
+
+    $this->get('/report')->assertOk();
+
+    $sizes = array_map(filesize(...), glob("{$this->directory}/spool/ready/*"));
+
+    expect($sizes)->toHaveCount(3)
+        ->each->toBeLessThan(1024 ** 2 + 7000)
+        ->and(array_column(recordsOf($this->directory, 'query'), 'sql'))
+        ->toBe(array_map(fn (int $query): string => str_repeat("\x01", 1000).$query, range(1, 400)));
+});
+
+it('writes the others when one that waits cannot be encoded', function (): void {
+    $recorder = separateRecorder($this->app, $this->directory);
+    $encoder = new class implements RecordEncoder
+    {
+        public function line(array $record, string $traceId, string $executionId): string
+        {
+            return $record[1] === 'bad'
+                ? throw new LogicException('Not this one.')
+                : Recorder::line('cache_event', 1, $traceId, $executionId, ['event' => 'hit', 'key' => $record[1]]);
+        }
+    };
+    Route::get('/hello', function () use ($recorder, $encoder): string {
+        $recorder->isRunning();
+
+        foreach (['first', 'bad', 'last'] as $key) {
+            $recorder->keep([$encoder, $key], 5);
+        }
+
+        return 'hello';
+    });
+
+    $this->get('/hello')->assertOk();
+
+    expect(array_column(recordsOf("{$this->directory}/separate", 'cache_event'), 'key'))->toBe(['first', 'last'])
+        ->and(recordsOf("{$this->directory}/separate", 'request'))->toHaveCount(1);
 });
 
 it('takes little memory for a very large request', function (): void {

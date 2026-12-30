@@ -11,13 +11,16 @@ use Illuminate\Cache\Events\KeyForgetFailed;
 use Illuminate\Cache\Events\KeyForgotten;
 use Illuminate\Cache\Events\KeyWriteFailed;
 use Illuminate\Cache\Events\KeyWritten;
+use Illuminate\Container\Container;
 use Illuminate\Support\Facades\Session;
 use Throwable;
+
+use function strlen;
 
 /**
  * Records what happens to each cache key, never the cached value.
  */
-final readonly class CacheRecorder
+final readonly class CacheRecorder implements RecordEncoder
 {
     /**
      * The events to listen to, and how the format names them.
@@ -41,27 +44,39 @@ final readonly class CacheRecorder
     public function cacheUsed(CacheEvent $event): void
     {
         try {
-            if (! $this->recorder->isRecording()) {
+            if ($this->recorder->state !== Recorder::RECORDING && ! $this->recorder->isRecording()) {
                 return;
             }
 
             $key = (string) $event->key;
 
-            $this->recorder->add('cache_event', Recorder::now(), [
-                'event' => self::EVENTS[$event::class],
-                // Sessions kept in a cache use their id as the key, and whoever has the id is signed in.
-                'key' => $this->isSessionId($key) ? '[session]' : Text::identifier($key, self::MAX_KEY_BYTES),
-            ]);
+            $this->recorder->keep([
+                $this,
+                microtime(true),
+                $event::class,
+                // Sessions kept in a cache use their id as the key, and whoever has the id is signed in. This cannot
+                // wait, because the session may get another id.
+                Container::getInstance()->resolved('session') && $this->isSessionId($key) ? '[session]' : $key,
+            ], strlen($key));
         } catch (Throwable $fault) {
             $this->faults->report($fault);
         }
     }
 
+    public function line(array $record, string $traceId, string $executionId): string
+    {
+        [, $time, $class, $key] = $record;
+
+        return Recorder::line('cache_event', Recorder::microseconds($time), $traceId, $executionId, [
+            'event' => self::EVENTS[$class],
+            'key' => Text::identifier($key, self::MAX_KEY_BYTES),
+        ]);
+    }
+
     private function isSessionId(string $key): bool
     {
         // Asking for the session of an application that has not started one would create it.
-        return app()->resolved('session')
-            && Session::getDrivers() !== []
+        return Session::getDrivers() !== []
             && Session::getId() === $key;
     }
 }
