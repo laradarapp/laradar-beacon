@@ -68,12 +68,20 @@ final readonly class Redactor
                 continue;
             }
 
-            $key = Text::clean($key);
-            // A name that cannot be checked counts as secret.
-            $redacted[$key] = preg_match($this->secretNames, $key) === 0 ? $this->value($value, $depth) : '[redacted]';
+            $name = Text::clean($key);
+            $isSecret = $this->isSecret($name) || $name !== $key && $this->isSecret(mb_scrub($key, 'UTF-8'));
+            $redacted[$name] = $isSecret ? '[redacted]' : $this->value($value, $depth);
         }
 
         return $redacted;
+    }
+
+    /**
+     * A name that cannot be checked counts as secret.
+     */
+    private function isSecret(string $name): bool
+    {
+        return preg_match($this->secretNames, $name) !== 0;
     }
 
     private function value(mixed $value, int $depth): mixed

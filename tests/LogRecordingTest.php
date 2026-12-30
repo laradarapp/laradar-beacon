@@ -125,6 +125,8 @@ it('never writes a bound value of a query error', function (): void {
             }
         }
 
+        Log::error("SQLSTATE[23505]: Unique violation: 7 ERROR\nDETAIL:  Key (email)=(marker) already exists.");
+
         return 'orders';
     });
 
@@ -132,7 +134,7 @@ it('never writes a bound value of a query error', function (): void {
 
     $logs = recordsOf($this->directory, 'log');
 
-    expect($logs)->toHaveCount(10)
+    expect($logs)->toHaveCount(11)
         ->and(array_column(array_slice($logs, 0, 4), 'message'))->toBe([
             'SQLSTATE[HY000] select * from missing where a = ?',
             'Import: SQLSTATE[HY000]',

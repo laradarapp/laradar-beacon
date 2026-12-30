@@ -25,6 +25,7 @@ it('replaces the whole value of a secret key', function (array $context, array $
         ['payment' => ['IBAN' => '[redacted]']],
     ],
     'a configured name with other letters' => [['CONTRASEÑA' => 'marker'], ['CONTRASEÑA' => '[redacted]']],
+    'a url as the name' => [['https://example.com/?token' => 'marker'], ['https://example.com/[redacted]' => '[redacted]']],
     'invalid bytes in the name' => [["password\xB1" => 'marker'], ['password?' => '[redacted]']],
 ]);
 
