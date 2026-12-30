@@ -6,7 +6,6 @@ namespace Laradar\Beacon;
 
 use Illuminate\Log\Context\Events\ContextDehydrating;
 use Illuminate\Support\Facades\Context;
-use Ramsey\Uuid\Uuid;
 use Throwable;
 
 use function is_string;
@@ -24,6 +23,8 @@ final class TraceContext
 
     /** The execution of a background task, for the process that announces its end. Empty when it is not recorded. */
     private const string TASK = 'laradar_task';
+
+    private const string UUID = '/\A[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/';
 
     private bool $startsBackgroundTask = false;
 
@@ -73,7 +74,7 @@ final class TraceContext
 
     /**
      * The id of the trace that this process, or the current job, was given. Ids are written without being
-     * escaped, so nothing but a UUID will do.
+     * escaped, so nothing but a UUID will do. The format specification asks for version 7.
      */
     public function received(): ?string
     {
@@ -82,6 +83,6 @@ final class TraceContext
 
     private function uuid(mixed $value): ?string
     {
-        return is_string($value) && Uuid::isValid($value) ? $value : null;
+        return is_string($value) && preg_match(self::UUID, $value) === 1 ? $value : null;
     }
 }

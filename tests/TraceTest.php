@@ -82,6 +82,9 @@ it('takes over nothing but an id', function (mixed $received, bool $isTaken): vo
     expect($trace->received())->toBe($isTaken ? $received : null);
 })->with([
     'an id' => ['01a2c150-1c40-7a52-8f03-6b1e94d7c2a8', true],
+    'an id of another version' => ['0b6f2c1e-3d4a-4f5b-9c6d-7e8f9a0b1c2d', false],
+    'an id of another variant' => ['01a2c150-1c40-7a52-cf03-6b1e94d7c2a8', false],
+    'an id in capitals' => ['01A2C150-1C40-7A52-8F03-6B1E94D7C2A8', false],
     'the end of a text' => ['"}', false],
     'an id and more' => ["01a2c150-1c40-7a52-8f03-6b1e94d7c2a8\n", false],
     'a list' => [['01a2c150-1c40-7a52-8f03-6b1e94d7c2a8'], false],
