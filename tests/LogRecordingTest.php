@@ -175,6 +175,24 @@ it('never writes the path of the application', function (): void {
         ->and(spoolBytes($this->directory))->not->toContain(basename($this->directory));
 });
 
+it('keeps a route that starts like the path of the application', function (): void {
+    $spool = $this->directory;
+    Route::get('/app/users/{user}', function (): string {
+        $this->app->setBasePath('/app');
+        Log::info('Failed in /app/Orders.php');
+
+        return 'user';
+    });
+
+    $this->get('/app/users/7')->assertOk();
+
+    expect(recordsOf($spool, 'request')[0]['path'])->toBe('/app/users/{user}')
+        ->and(recordsOf($spool, 'log')[0])->toMatchArray([
+            'message' => 'Failed in Orders.php',
+            'execution_name' => 'GET /app/users/{user}',
+        ]);
+});
+
 it('gives each request its own name', function (): void {
     Route::get('/first', fn () => Log::info('One.') ?? Log::info('Two.') ?? 'first');
     Route::get('/second', fn () => Log::info('Three.') ?? 'second');

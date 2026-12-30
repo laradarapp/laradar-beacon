@@ -65,7 +65,7 @@ final readonly class RequestRecord
             'duration' => $duration,
             'method' => $this->method,
             'domain' => Text::clean($this->domain, self::MAX_DOMAIN_BYTES),
-            'path' => Text::clean($this->path, self::MAX_PATH_BYTES),
+            'path' => Text::route($this->path, self::MAX_PATH_BYTES),
             'status' => $status,
             ...($user === '' ? [] : ['user' => $user]),
         ];

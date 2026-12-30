@@ -142,3 +142,12 @@ it('takes a megabyte of text', function (string $text): void {
     'many backslashes' => [fn () => '/'.str_repeat('\\', 1024 ** 2)],
     'invalid bytes' => [fn () => str_repeat("\xB1", 1024 ** 2)],
 ]);
+
+it('makes the pattern of a route safe', function (string $pattern, string $clean): void {
+    expect(Text::route($pattern, 40))->toBe($clean);
+})->with([
+    'a url' => ['/go/https://marker@example.com/marker', '/go/https://example.com/[redacted]'],
+    'a database error' => ['/SQLSTATE[23505] marker', '/SQLSTATE[23505]'],
+    'too long' => ['/'.str_repeat('é', 30), '/'.str_repeat('é', 19)],
+    'invalid bytes' => ["/a\xFF", '/a?'],
+]);

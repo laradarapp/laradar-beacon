@@ -47,6 +47,19 @@ final class Text
     }
 
     /**
+     * The same for the pattern of a route, which keeps the base path. A route may well start with `/app`, where
+     * many containers keep the application, and it is an address and not a file.
+     */
+    public static function route(string $pattern, int $maxBytes): string
+    {
+        if (! mb_check_encoding($pattern, 'UTF-8')) {
+            $pattern = mb_scrub($pattern, 'UTF-8');
+        }
+
+        return self::cut(self::withoutUrls(self::withoutDatabaseValues($pattern)), $maxBytes);
+    }
+
+    /**
      * The message of an exception. That of a query error is rebuilt, because it holds the bound values.
      */
     public static function message(Throwable $exception, int $maxBytes): string
