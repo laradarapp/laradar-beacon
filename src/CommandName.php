@@ -8,6 +8,7 @@ use function basename;
 use function in_array;
 use function preg_match;
 use function preg_replace;
+use function str_contains;
 use function str_starts_with;
 use function strlen;
 use function substr;
@@ -83,13 +84,15 @@ final readonly class CommandName
     }
 
     /**
-     * The name of the file that the next word names. Empty when it is not clearly one.
+     * The name of the file that the next word names. Empty when it is not clearly one, such as a variable that no
+     * command follows.
      */
     private static function file(string $line, int &$offset): string
     {
-        $file = basename(self::word($line, $offset) ?? '');
+        $word = self::word($line, $offset) ?? '';
+        $file = basename($word);
 
-        return preg_match('/\A[\w.+\-]+\z/', $file) === 1 ? $file : '';
+        return ! str_contains($word, '=') && preg_match('/\A[\w.+\-]+\z/', $file) === 1 ? $file : '';
     }
 
     /**
