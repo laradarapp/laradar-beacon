@@ -27,7 +27,7 @@ final class Text
 
     private const int MAX_LAST_WORD_BYTES = 16_384;
 
-    /** What a text without a slash has when a rule applies to it. needsRules() relies on the capital letters and the backtick. */
+    /** What a text without a slash has when a rule applies to it. identifier() relies on the capital letters and the backtick. */
     private const array SIGNS = [
         'SQLSTATE[', '(Connection: ', 'DETAIL:', "Duplicate entry '",
         'HTTP request returned status code ', 'resulted in a `', 'The ',
@@ -43,7 +43,9 @@ final class Text
      */
     public static function clean(string $text, int $maxBytes = PHP_INT_MAX): string
     {
-        $text = self::window($text, $maxBytes);
+        if (strlen($text) > self::MIN_WINDOW_BYTES) {
+            $text = self::window($text, $maxBytes);
+        }
 
         return str_contains($text, '/')
             ? self::cut(self::withoutBasePath(self::identifier($text)), $maxBytes)
@@ -59,7 +61,9 @@ final class Text
      */
     public static function identifier(string $text, int $maxBytes = PHP_INT_MAX): string
     {
-        $text = self::window($text, $maxBytes);
+        if (strlen($text) > self::MIN_WINDOW_BYTES) {
+            $text = self::window($text, $maxBytes);
+        }
 
         if (! mb_check_encoding($text, 'UTF-8')) {
             $text = mb_scrub($text, 'UTF-8');
@@ -67,7 +71,8 @@ final class Text
 
         // Nearly every text ends here, and there are many in a request. Every rule needs a slash, a capital letter
         // or a backtick.
-        if (strlen($text) <= $maxBytes && ! str_contains($text, '/') && ! self::needsRules($text)) {
+        if (strlen($text) <= $maxBytes && ! str_contains($text, '/')
+            && (strtolower($text) === $text && ! str_contains($text, '`') || ! self::needsRules($text))) {
             return $text;
         }
 
@@ -101,7 +106,7 @@ final class Text
     }
 
     /**
-     * The start of a very long text, which is all that can end up in the record. The rules take a while for megabytes.
+     * The start of a text of more than 64 KB, which is all that can end up in the record. The rules take a while for megabytes.
      *
      * They make text shorter, so this leaves them four times as much as is recorded, and at least 64 KB. A sign cut
      * off at the end takes with it what follows it. A path there might no longer be recognised, so the end is moved
@@ -109,9 +114,7 @@ final class Text
      */
     private static function window(string $text, int $maxBytes): string
     {
-        $length = strlen($text);
-
-        if ($length <= self::MIN_WINDOW_BYTES || intdiv($length, 4) <= $maxBytes) {
+        if (intdiv(strlen($text), 4) <= $maxBytes) {
             return $text;
         }
 
@@ -162,11 +165,6 @@ final class Text
      */
     private static function needsRules(string $text): bool
     {
-        // One look at the text answers for nearly all.
-        if (strtolower($text) === $text && ! str_contains($text, '`')) {
-            return false;
-        }
-
         foreach (self::SIGNS as $sign) {
             if (str_contains($text, $sign)) {
                 return true;

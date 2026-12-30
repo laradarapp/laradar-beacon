@@ -144,11 +144,11 @@ final class Redactor
                 }
             }
 
-            $this->bytes += match (true) {
-                $isSecret => strlen('"[redacted]"'),
-                is_string($value) => strlen($value) + 2,
-                default => 1,
-            };
+            if ($isSecret) {
+                $this->bytes += strlen('"[redacted]"');
+            } else {
+                $this->bytes += is_string($value) ? strlen($value) + 2 : 1;
+            }
 
             if ($this->bytes > self::MAX_BYTES) {
                 break;
