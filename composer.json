@@ -33,6 +33,10 @@
         }
     },
     "scripts": {
+        "benchmark": [
+            "Composer\\Config::disableProcessTimeout",
+            "@php tests/benchmark.php"
+        ],
         "pre-commit": [
             "@php vendor/bin/pint",
             "@php vendor/bin/phpstan analyse",
