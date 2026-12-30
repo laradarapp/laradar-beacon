@@ -17,8 +17,6 @@ use function max;
  */
 final class RequestRecorder
 {
-    private const int MAX_NAME_BYTES = 2100;
-
     /** When the request of the current execution started. */
     private ?Carbon $startedAt = null;
 
@@ -102,11 +100,11 @@ final class RequestRecorder
     }
 
     /**
-     * Such as `GET /products/{product}`. Empty while no route is known.
+     * Such as `GET /products/{product}`. Empty while no route is known. Recorder::safeName() makes it safe.
      */
     private function name(): string
     {
-        return Text::identifier(RequestRecord::of($this->currentRequest())->name(), self::MAX_NAME_BYTES);
+        return RequestRecord::of($this->currentRequest())->name();
     }
 
     private function endedFatally(): void

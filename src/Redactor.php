@@ -44,6 +44,11 @@ final class Redactor
         'api_key', 'api-key', 'apikey', 'card', 'cvv', 'cvc', 'ssn',
     ];
 
+    /** A context that is copied counts at most this many bytes, with so many for each value besides its text. */
+    private const int MAX_COPIED_BYTES = 512;
+
+    private const int VALUE_BYTES = 8;
+
     /** So many names are remembered at most, and none that is longer than this. */
     private const int MAX_REMEMBERED = 500;
 
@@ -105,6 +110,46 @@ final class Redactor
     public function bytes(): int
     {
         return $this->bytes;
+    }
+
+    /**
+     * A copy of a small context that holds nothing but text, numbers and the like, or null. It can be redacted later,
+     * because nothing the application does can change it any more, not even through a reference.
+     *
+     * @param  array<mixed>  $context
+     * @return array<mixed>|null
+     */
+    public function copyPlain(array $context, int $depth = 1, int &$bytes = 0): ?array
+    {
+        $copy = [];
+
+        foreach ($context as $key => $value) {
+            $bytes += self::VALUE_BYTES;
+
+            if (is_string($key)) {
+                $bytes += strlen($key);
+            }
+
+            if (is_string($value)) {
+                $bytes += strlen($value);
+            } elseif (is_array($value)) {
+                $value = $depth < self::MAX_DEPTH ? $this->copyPlain($value, $depth + 1, $bytes) : null;
+
+                if ($value === null) {
+                    return null;
+                }
+            } elseif ($value !== null && ! is_scalar($value)) {
+                return null;
+            }
+
+            if ($bytes > self::MAX_COPIED_BYTES) {
+                return null;
+            }
+
+            $copy[$key] = $value;
+        }
+
+        return $copy;
     }
 
     /**

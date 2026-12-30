@@ -101,6 +101,14 @@ final class Text
     }
 
     /**
+     * Whether free text would now have the names of jobs replaced.
+     */
+    public static function renamesJobs(): bool
+    {
+        return self::$jobNames !== [];
+    }
+
+    /**
      * Free text, such as a message or a trace: safe as below, and without the application's base path.
      */
     public static function clean(string $text, int $maxBytes = PHP_INT_MAX): string

@@ -122,6 +122,22 @@ it('does not count the value of a secret key', function (mixed $secret): void {
     'an array' => [array_fill(0, 40_000, 'x')],
 ]);
 
+it('records a context as it was when the line was logged', function (): void {
+    Route::get('/hello', function (): string {
+        $status = 'new';
+        $items = ['a'];
+        Log::info('Order', ['status' => &$status, 'items' => &$items, 'token' => &$status]);
+        $status = 'paid';
+        $items[] = 'b';
+
+        return 'hello';
+    });
+
+    $this->get('/hello')->assertOk();
+
+    expect(recordsOf($this->directory, 'log')[0]['context'])->toBe(['status' => 'new', 'items' => ['a'], 'token' => '[redacted]']);
+});
+
 it('spends little on a large context', function (Closure $context): void {
     $context = $context();
     $added = [];

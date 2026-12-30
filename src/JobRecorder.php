@@ -93,6 +93,11 @@ final class JobRecorder
             $displayName = $payload['displayName'] ?? null;
 
             if (is_string($displayName)) {
+                if (! str_contains($attempt->fields['class'], $displayName)) {
+                    // What was logged before the job has nothing to do with its name.
+                    $this->recorder->encodeWaiting();
+                }
+
                 Text::renameJob(spl_object_id($job), $displayName, $attempt->fields['class']);
             }
         } catch (Throwable $fault) {

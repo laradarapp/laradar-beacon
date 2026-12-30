@@ -18,7 +18,7 @@ use function strtolower;
 /**
  * Records the log lines of the application, from a minimum level on, with their context.
  */
-final readonly class LogRecorder
+final readonly class LogRecorder implements RecordEncoder
 {
     private const array LEVELS = ['debug', 'info', 'notice', 'warning', 'error', 'critical', 'alert', 'emergency'];
 
@@ -55,12 +55,46 @@ final readonly class LogRecorder
 
         try {
             // Whatever comes next belongs to something else, such as the condition of the next scheduled task.
-            if ($this->recorder->isEnding() && ExceptionRecorder::isLastLine()) {
+            if ($this->recorder->state !== Recorder::RECORDING
+                && $this->recorder->isEnding()
+                && ExceptionRecorder::isLastLine()) {
                 $this->recorder->closeEnded();
             }
         } catch (Throwable $fault) {
             $this->faults->report($fault);
         }
+    }
+
+    public function line(array $record, string $traceId, string $executionId): string
+    {
+        // Without a number of bytes, the message and the context are as the application gave them.
+        [, $time, $level, $message, $context, $bytes, $name] = $record;
+
+        if ($bytes === null) {
+            $message = Text::clean($message, self::MAX_MESSAGE_BYTES);
+            $context = $this->redactor->redact($context);
+            $bytes = $this->redactor->bytes();
+        }
+
+        $fields = [
+            'level' => Text::identifier($level, self::MAX_LEVEL_BYTES),
+            'message' => $message,
+            'context' => (object) $context,
+            'execution_type' => $this->recorder->type(),
+            'execution_name' => $this->recorder->safeName($name),
+        ];
+        $encoded = $bytes > Redactor::MAX_BYTES ? '' : Recorder::encode($fields);
+
+        // The context is measured by itself only when the whole is too large for it.
+        if (strlen($encoded) > Redactor::MAX_BYTES) {
+            $bytes = strlen(Recorder::encode($fields['context']));
+        }
+
+        if ($bytes > Redactor::MAX_BYTES) {
+            $encoded = Recorder::encode([...$fields, 'context' => ['_laradar' => 'context too large', 'bytes' => $bytes]]);
+        }
+
+        return Recorder::line('log', Recorder::microseconds($time), $traceId, $executionId, $encoded);
     }
 
     private function record(MessageLogged $event): void
@@ -69,36 +103,38 @@ final readonly class LogRecorder
             $message = (string) $event->message;
 
             if ($this->skippedLevels !== [] && in_array(strtolower((string) $event->level), $this->skippedLevels, true)
-                || ! $this->recorder->isRecording()
+                || $this->recorder->state !== Recorder::RECORDING && ! $this->recorder->isRecording()
                 || str_starts_with($message, FaultLog::PREFIX)) {
                 return;
             }
 
-            $timestamp = Recorder::now();
-            $context = (object) $this->redactor->redact($event->context);
+            $time = microtime(true);
+            $name = $this->recorder->name();
+            $context = Text::renamesJobs() ? null : $this->redactor->copyPlain($event->context);
+
+            if ($context !== null) {
+                // Whatever is secret is removed when the line is made.
+                $this->recorder->keep(
+                    [$this, $time, (string) $event->level, $message, $context, null, $name],
+                    strlen($message) + strlen($name),
+                    isTakenLate: true,
+                );
+
+                return;
+            }
+
+            $context = $this->redactor->redact($event->context);
             $bytes = $this->redactor->bytes();
             $error = $this->redactor->mayHoldException() ? $this->errorToRebuild($event->context) : null;
-            $fields = [
-                'level' => Text::identifier((string) $event->level, self::MAX_LEVEL_BYTES),
-                'message' => $error instanceof Throwable
-                    ? Text::message($error, self::MAX_MESSAGE_BYTES)
-                    : Text::clean($message, self::MAX_MESSAGE_BYTES),
-                'context' => $context,
-                'execution_type' => $this->recorder->type(),
-                'execution_name' => $this->recorder->name(),
-            ];
-            $encoded = $bytes > Redactor::MAX_BYTES ? '' : Recorder::encode($fields);
+            $message = $error instanceof Throwable
+                ? Text::message($error, self::MAX_MESSAGE_BYTES)
+                : Text::clean($message, self::MAX_MESSAGE_BYTES);
 
-            // The context is measured by itself only when the whole is too large for it.
-            if (strlen($encoded) > Redactor::MAX_BYTES) {
-                $bytes = strlen(Recorder::encode($fields['context']));
-            }
-
-            if ($bytes > Redactor::MAX_BYTES) {
-                $encoded = Recorder::encode([...$fields, 'context' => ['_laradar' => 'context too large', 'bytes' => $bytes]]);
-            }
-
-            $this->recorder->add('log', $timestamp, $encoded);
+            $this->recorder->keep(
+                [$this, $time, (string) $event->level, $message, $context, $bytes, $name],
+                strlen($message) + $bytes + strlen($name),
+                isTakenLate: true,
+            );
         } catch (Throwable $fault) {
             $this->faults->report($fault);
         }

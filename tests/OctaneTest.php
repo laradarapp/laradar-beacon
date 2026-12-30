@@ -88,7 +88,8 @@ it('never gives a request the remembered names of an earlier one', function (boo
     $seen = [];
     Route::get('/key/{name}', function (string $name) use ($redactor, &$seen): string {
         $before = rememberedNames($redactor);
-        Log::info('A line.', [$name => 1]);
+        // An object is not kept until the end, so the name of its key is looked at now.
+        Log::info('A line.', [$name => new stdClass]);
         $seen[] = [$before, rememberedNames($redactor)];
 
         return $name;

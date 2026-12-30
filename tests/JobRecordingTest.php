@@ -11,6 +11,7 @@ use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Queue\Events\JobAttempted;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobProcessed;
+use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Queue\Events\JobTimedOut;
 use Illuminate\Queue\MaxAttemptsExceededException;
 use Illuminate\Queue\WorkerOptions;
@@ -411,6 +412,25 @@ it('names the right job when the display name of one ends with that of another',
     Text::renameJob(2, 'marker orders', 'ExportOrders');
 
     expect(Text::clean('marker orders has timed out. orders has timed out.'))->toBe('ExportOrders has timed out. SyncStock has timed out.');
+});
+
+it('keeps the text of a line that was logged before a job of that name', function (): void {
+    Route::get('/hello', function (): string {
+        // Everything that waits is written while the job runs, because the first line waits for so long.
+        Event::listen(JobProcessing::class, function (): void {
+            Fakes::$elapsed = 6_000_000_000;
+            Log::info('Written.');
+        });
+        Log::info('import "all" for 7/marker has timed out.');
+        dispatch_sync(new NamedJob);
+
+        return 'hello';
+    });
+
+    $this->get('/hello')->assertOk();
+
+    expect(array_column(recordsOf($this->directory, 'log'), 'message'))->toBe(['import "all" for 7/marker has timed out.', 'Written.'])
+        ->and(glob("{$this->directory}/spool/ready/*"))->toHaveCount(2);
 });
 
 it('forgets the display name of a job within another when it is over', function (): void {

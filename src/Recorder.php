@@ -42,9 +42,6 @@ final class Recorder
     /** An execution runs of which nothing is recorded. */
     private const int SAMPLED_OUT = 4;
 
-    /** What is taken while an execution is ending. */
-    private const array LATE_TYPES = ['exception', 'log'];
-
     private const array FATAL_ERRORS = [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR];
 
     /**
@@ -56,6 +53,8 @@ final class Recorder
 
     /** After a fatal error the parts are this small, because there may be no memory to put a large one together. */
     private const int MAX_BYTES_AFTER_FATAL_ERROR = 16_384;
+
+    private const int MAX_NAME_BYTES = 2100;
 
     /** A record with more text is encoded at once. After a fatal error there may be little memory left to do it. */
     private const int MAX_WAITING_BYTES = 1024;
@@ -83,6 +82,12 @@ final class Recorder
 
     /** What the execution is called, or what finds that out. */
     private string|Closure $name = '';
+
+    /** The last name of a request that was made safe. */
+    private string $requestName = '';
+
+    /** What became of it. */
+    private string $safeRequestName = '';
 
     /** Adds the execution's own record after a fatal error. */
     private ?Closure $ended = null;
@@ -278,6 +283,8 @@ final class Recorder
 
     /**
      * What the current execution is called. It is worked out once, because every log line has it.
+     *
+     * For a request that is the pattern of its route as the application wrote it. Pass it through safeName().
      */
     public function name(): string
     {
@@ -292,6 +299,23 @@ final class Recorder
         }
 
         return $this->name;
+    }
+
+    /**
+     * What name() gave as it is recorded. That of a request is made safe once, and only when it is written.
+     */
+    public function safeName(string $name): string
+    {
+        if ($this->type !== self::REQUEST) {
+            return $name;
+        }
+
+        if ($name !== $this->requestName) {
+            $this->safeRequestName = Text::identifier($name, self::MAX_NAME_BYTES);
+            $this->requestName = $name;
+        }
+
+        return $this->safeRequestName;
     }
 
     /**
@@ -328,7 +352,7 @@ final class Recorder
     {
         // This runs for every record, so the usual case takes one comparison.
         if ($this->state !== self::RECORDING) {
-            if (in_array($type, self::LATE_TYPES, true) && $this->isEnding()) {
+            if ($type === 'exception' && $this->isEnding()) {
                 $this->writeLate(self::line($type, $timestamp, $this->traceId, $this->executionId, $fields));
             }
 
@@ -348,10 +372,15 @@ final class Recorder
      *
      * @param  string|array{0: RecordEncoder, ...}  $record  A line, or what its encoder makes one of
      * @param  int  $bytes  The length of the line, or of all text that is in the array
+     * @param  bool  $isTakenLate  Whether Laravel may report it once an execution is over
      */
-    public function keep(string|array $record, int $bytes): void
+    public function keep(string|array $record, int $bytes, bool $isTakenLate = false): void
     {
         if ($this->state !== self::RECORDING) {
+            if ($isTakenLate && $this->isEnding()) {
+                $this->writeLate(is_string($record) ? $record : $record[0]->line($record, $this->traceId, $this->executionId));
+            }
+
             return;
         }
 
@@ -377,6 +406,18 @@ final class Recorder
             || $this->bytes >= self::MAX_BYTES
             || $now - $this->waitingSince > self::MAX_WAIT_NANOSECONDS) {
             $this->write(mayMeasure: $this->type !== self::REQUEST);
+        }
+    }
+
+    /**
+     * Encode what waits now, because something that this depends on is about to change.
+     */
+    public function encodeWaiting(): void
+    {
+        foreach ($this->waiting as $number => $record) {
+            if (! is_string($record)) {
+                $this->waiting[$number] = $this->encoded($record);
+            }
         }
     }
 
@@ -486,6 +527,8 @@ final class Recorder
         $this->state = self::IDLE;
         $this->type = '';
         $this->name = '';
+        $this->requestName = '';
+        $this->safeRequestName = '';
         $this->ended = null;
         $this->traceId = '';
         $this->executionId = '';
