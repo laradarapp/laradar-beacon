@@ -8,6 +8,7 @@ use Illuminate\Foundation\Http\Events\RequestHandled;
 use Illuminate\Http\Request;
 use Illuminate\Routing\CompiledRouteCollection;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
@@ -117,6 +118,122 @@ it('drops a record that cannot be encoded and writes the others', function (): v
     $this->get('/hello')->assertOk();
 
     expect(array_column(records("{$this->directory}/separate"), 'type'))->toBe(['cache_event', 'request']);
+});
+
+it('writes a very large request in parts', function (): void {
+    useDatabase();
+    Route::get('/report', function (): string {
+        for ($query = 1; $query <= 5000; $query++) {
+            DB::select("select {$query}");
+        }
+
+        return 'report';
+    });
+
+    $this->get('/report')->assertOk();
+
+    $chunks = glob("{$this->directory}/spool/ready/*");
+    $records = records($this->directory);
+
+    expect($chunks)->toHaveCount(11)
+        ->and(array_map(fn (string $chunk): int => count(file($chunk)), $chunks))->toBe([...array_fill(0, 10, 500), 1])
+        ->and(array_column($records, 'sql'))->toBe(array_map(fn (int $query): string => "select {$query}", range(1, 5000)))
+        ->and($records[5000]['type'])->toBe('request')
+        ->and(array_unique(array_column($records, 'execution_id')))->toHaveCount(1);
+});
+
+it('keeps chunks to a megabyte and one record', function (): void {
+    useDatabase();
+    Route::get('/report', function (): string {
+        for ($query = 1; $query <= 100; $query++) {
+            DB::select("select {$query} as '".str_repeat('x', 30_000)."'");
+        }
+
+        return 'report';
+    });
+
+    $this->get('/report')->assertOk();
+
+    $sizes = array_map(filesize(...), glob("{$this->directory}/spool/ready/*"));
+    $last = array_pop($sizes);
+
+    expect($sizes)->toHaveCount(2)
+        ->each->toBeGreaterThanOrEqual(1024 ** 2)->toBeLessThan(1024 ** 2 + 31_000)
+        ->and($last)->toBeLessThan(1024 ** 2)
+        ->and(records($this->directory))->toHaveCount(101);
+});
+
+it('takes little memory for a very large request', function (): void {
+    $recorder = separateRecorder($this->app, $this->directory);
+    $peak = null;
+    Route::get('/report', function () use ($recorder, &$peak): string {
+        memory_reset_peak_usage();
+        $before = memory_get_usage();
+
+        for ($record = 1; $record <= 5000; $record++) {
+            $recorder->add('query', $record, ['duration' => 1, 'sql' => str_repeat('x', 5000), 'connection' => 'pgsql']);
+        }
+
+        $peak = memory_get_peak_usage() - $before;
+
+        return 'report';
+    });
+
+    $this->get('/report')->assertOk();
+
+    expect($peak)->toBeGreaterThan(0)->toBeLessThan(4 * 1024 ** 2);
+});
+
+it('counts the spool only after the response of a very large request', function (): void {
+    useDatabase();
+    $counted = 0;
+    $countedDuringRequest = null;
+    Fakes::$listing = function () use (&$counted): void {
+        $counted++;
+    };
+    Route::get('/report', function () use (&$counted, &$countedDuringRequest): string {
+        for ($query = 1; $query <= 1200; $query++) {
+            DB::select('select 1');
+        }
+
+        $countedDuringRequest = $counted;
+
+        return 'report';
+    });
+
+    $this->get('/report')->assertOk();
+
+    expect($countedDuringRequest)->toBe(0)
+        ->and($counted)->toBeGreaterThan(0)
+        ->and(glob("{$this->directory}/spool/ready/*"))->toHaveCount(3);
+});
+
+it('loses only the parts that cannot be written, and answers normally', function (): void {
+    useDatabase();
+    $spool = "{$this->directory}/spool";
+    Route::get('/report', function () use ($spool): string {
+        for ($query = 1; $query <= 1600; $query++) {
+            DB::select("select {$query}");
+
+            if ($query === 600) {
+                rmdir("{$spool}/tmp");
+                touch("{$spool}/tmp");
+            } elseif ($query === 1100) {
+                unlink("{$spool}/tmp");
+            }
+        }
+
+        return 'report';
+    });
+
+    $this->get('/report')->assertOk()->assertSee('report');
+
+    expect(array_column(records($this->directory), 'sql'))->toBe(array_map(
+        fn (int $query): string => "select {$query}",
+        [...range(1, 500), ...range(1001, 1600)],
+    ))
+        ->and(recordsOf($this->directory, 'request'))->toHaveCount(1)
+        ->and($this->logLines())->toHaveCount(1);
 });
 
 it('measures from the start until the response is ready', function (): void {

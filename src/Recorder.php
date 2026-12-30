@@ -13,7 +13,8 @@ use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
 /**
- * Collects the records of one HTTP request, and writes them once the response has been sent.
+ * Collects the records of one HTTP request, and writes them once the response has been sent. Those of a very
+ * large request are written in parts, so that they never take much memory.
  *
  * Records are encoded when they are added. The memory in use is then the bytes that wait to be written,
  * and nothing here keeps an object of the application alive.
@@ -22,12 +23,22 @@ final class Recorder
 {
     private const array FATAL_ERRORS = [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR];
 
+    /**
+     * At this many records or bytes, a part is written while the request is still running.
+     */
+    private const int MAX_RECORDS = 500;
+
+    private const int MAX_BYTES = 1024 ** 2;
+
     private ?string $traceId = null;
 
     private ?string $executionId = null;
 
     /** The records that wait to be written, one per line. */
     private string $lines = '';
+
+    /** How many they are. */
+    private int $count = 0;
 
     private ?Carbon $respondedAt = null;
 
@@ -96,6 +107,11 @@ final class Recorder
             'execution_id' => $this->executionId ??= Uuid::uuid7()->toString(),
             ...$fields,
         ]);
+        $this->count++;
+
+        if ($this->count >= self::MAX_RECORDS || strlen($this->lines) >= self::MAX_BYTES) {
+            $this->write();
+        }
     }
 
     /**
@@ -207,11 +223,14 @@ final class Recorder
 
     /**
      * Write what waits as one chunk. It is let go first, so that a failure loses it but never repeats it.
+     *
+     * This may run before the response has been sent, so it must not measure the spool.
      */
     private function write(): void
     {
         $lines = $this->lines;
         $this->lines = '';
+        $this->count = 0;
 
         if ($lines !== '') {
             $this->spool->write($lines);
@@ -223,6 +242,7 @@ final class Recorder
         $this->traceId = null;
         $this->executionId = null;
         $this->lines = '';
+        $this->count = 0;
         $this->respondedAt = null;
         $this->endedFatally = false;
     }
