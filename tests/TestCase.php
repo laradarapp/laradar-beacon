@@ -55,6 +55,27 @@ abstract class TestCase extends Testbench
     }
 
     /**
+     * Give the application a base path of its own, with these PHP files and the real packages in vendor/.
+     *
+     * @param  array<string, string>  $files  The code of each file, by path
+     */
+    protected function useApplicationFiles(array $files): string
+    {
+        $base = "{$this->directory}/application";
+        mkdir($base);
+        symlink(dirname(__DIR__).'/vendor', "{$base}/vendor");
+
+        foreach ($files as $path => $code) {
+            (new Filesystem)->ensureDirectoryExists(dirname("{$base}/{$path}"));
+            file_put_contents("{$base}/{$path}", "<?php\n{$code}\n");
+        }
+
+        $this->app->setBasePath($base);
+
+        return $base;
+    }
+
+    /**
      * The directories that remember in which minute a problem with this spool was last logged.
      *
      * @return list<string>

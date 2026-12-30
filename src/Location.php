@@ -1,0 +1,81 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Laradar\Beacon;
+
+use Throwable;
+
+use function dirname;
+
+/**
+ * Where in the application's own code an exception comes from.
+ *
+ * It is the first frame, from the throw site outwards, that is neither in vendor/ nor an entry script. The
+ * throw site alone would not do: Laravel throws every query error at the same line of its own code.
+ */
+final readonly class Location
+{
+    private const int MAX_FILE_BYTES = 1024;
+
+    private function __construct(
+        public string $file,
+        public int $line,
+    ) {}
+
+    public static function of(Throwable $exception): self
+    {
+        $file = $exception->getFile();
+        $line = $exception->getLine();
+
+        // Never read the arguments in a frame: they are the application's values.
+        foreach ([['file' => $file, 'line' => $line], ...$exception->getTrace()] as $frame) {
+            if (isset($frame['file']) && self::isApplicationCode($frame['file'])) {
+                [$file, $line] = [$frame['file'], $frame['line'] ?? 0];
+
+                break;
+            }
+        }
+
+        return new self(Text::clean(self::relative($file), self::MAX_FILE_BYTES), $line);
+    }
+
+    private static function isApplicationCode(string $file): bool
+    {
+        // The package itself is outside vendor/ when Composer links it to a local copy.
+        foreach ([...self::paths(base_path('vendor')), __DIR__] as $directory) {
+            if (str_starts_with($file, "{$directory}/")) {
+                return false;
+            }
+        }
+
+        return ! in_array(dirname($file), self::paths(public_path()), true)
+            && ! in_array($file, self::paths(base_path('artisan')), true);
+    }
+
+    /**
+     * Only the name of a file outside the application, so that no absolute path is recorded.
+     */
+    private static function relative(string $file): string
+    {
+        foreach (self::paths(base_path()) as $directory) {
+            if (str_starts_with($file, "{$directory}/")) {
+                return substr($file, strlen($directory) + 1);
+            }
+        }
+
+        return basename($file);
+    }
+
+    /**
+     * A path as given and as resolved, because deployments often reach a release through a link.
+     *
+     * @return list<string>
+     */
+    private static function paths(string $path): array
+    {
+        $resolved = @realpath($path);
+
+        return $resolved === false ? [$path] : [$path, $resolved];
+    }
+}

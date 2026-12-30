@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Laradar\Beacon;
 
 use Closure;
+use Illuminate\Contracts\Debug\ExceptionHandler as ExceptionHandlerContract;
 use Illuminate\Contracts\Http\Kernel as KernelContract;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Foundation\Exceptions\Handler as ExceptionHandler;
 use Illuminate\Foundation\Http\Events\RequestHandled;
 use Illuminate\Foundation\Http\Kernel;
 use Illuminate\Http\Client\Factory as HttpFactory;
@@ -53,6 +55,7 @@ final class BeaconServiceProvider extends ServiceProvider
 
         $faults = new FaultLog(config('laradar-beacon.spool'));
         $ignored = $this->list('ignore');
+        $user = new UserRecorder;
         $recorder = new Recorder($kernel, $this->spoolWriter(), $faults, ! in_array('request', $ignored, true));
 
         $events = $this->app->make('events');
@@ -66,6 +69,14 @@ final class BeaconServiceProvider extends ServiceProvider
         if (! in_array('outgoing_request', $ignored, true)) {
             $this->whenResolved(HttpFactory::class, function (HttpFactory $http) use ($recorder, $faults): void {
                 $http->globalMiddleware(new OutgoingRequestRecorder($recorder, $faults));
+            });
+        }
+
+        if (! in_array('exception', $ignored, true)) {
+            $this->whenResolved(ExceptionHandlerContract::class, function (ExceptionHandlerContract $handler) use ($recorder, $faults, $user): void {
+                if ($handler instanceof ExceptionHandler) {
+                    $handler->reportable((new ExceptionRecorder($recorder, $faults, $user))->exceptionReported(...));
+                }
             });
         }
 

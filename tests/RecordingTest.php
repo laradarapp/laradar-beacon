@@ -31,7 +31,7 @@ it('records exactly one request', function (string $method, string $uri, int $st
 
     $this->json($method, $uri)->assertStatus($status);
 
-    $records = records($this->directory);
+    $records = recordsOf($this->directory, 'request');
 
     expect($records)->toHaveCount(1)
         ->and($records[0])->toMatchArray([

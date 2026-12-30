@@ -1,0 +1,189 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Contracts\Debug\ExceptionHandler;
+use Illuminate\Contracts\Http\Kernel;
+use Illuminate\Foundation\Auth\User;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Route;
+
+beforeEach(function (): void {
+    useDatabase();
+    $this->enableBeacon();
+});
+
+it('records an exception that nothing caught', function (): void {
+    $base = $this->useApplicationFiles(['app/Orders.php' => "\nreturn fn () => throw new DomainException('Out of stock');"]);
+    Route::get('/orders', require "{$base}/app/Orders.php");
+
+    $this->get('/orders')->assertStatus(500);
+
+    $exceptions = recordsOf($this->directory, 'exception');
+    $types = specifiedTypes('exception');
+    unset($types['user']);
+
+    expect($exceptions)->toHaveCount(1)
+        ->and($exceptions[0])->toMatchArray([
+            'class' => 'DomainException',
+            'message' => 'Out of stock',
+            'file' => 'app/Orders.php',
+            'line' => 3,
+            'handled' => false,
+        ])
+        ->and(array_map(gettype(...), $exceptions[0]))->toBe($types)
+        ->and(records($this->directory))->toHaveCount(2);
+});
+
+it('knows whether the application handled it', function (Closure $handle, bool $handled): void {
+    Route::get('/orders', $handle);
+
+    $this->get('/orders');
+
+    expect(array_column(recordsOf($this->directory, 'exception'), 'handled'))->toBe([$handled]);
+})->with([
+    'thrown' => [fn () => throw new LogicException, false],
+    'report()' => [function (): string {
+        report(new LogicException);
+
+        return 'orders';
+    }, true],
+    'rescue()' => [fn () => rescue(fn () => throw new LogicException, 'orders'), true],
+    'report_if()' => [function (): string {
+        report_if(true, new LogicException);
+
+        return 'orders';
+    }, true],
+    'the exception handler' => [function (): string {
+        app(ExceptionHandler::class)->report(new LogicException);
+
+        return 'orders';
+    }, true],
+]);
+
+it('records an exception in global middleware as unhandled', function (): void {
+    $this->app->make(Kernel::class)->pushMiddleware(ThrowingMiddleware::class);
+    Route::get('/orders', fn () => 'orders');
+
+    $this->get('/orders')->assertStatus(500);
+
+    expect(array_column(recordsOf($this->directory, 'exception'), 'handled'))->toBe([false]);
+});
+
+it('records nothing that the application does not report', function (): void {
+    Route::get('/orders', fn () => abort(404));
+    Route::get('/silent', fn () => throw new DomainException);
+    $this->app->make(ExceptionHandler::class)->ignore(DomainException::class);
+
+    $this->get('/orders')->assertNotFound();
+    $this->get('/silent')->assertStatus(500);
+
+    expect(recordsOf($this->directory, 'exception'))->toBe([]);
+});
+
+it('leaves the log line of the application alone', function (): void {
+    Route::get('/orders', fn () => throw new DomainException('Out of stock'));
+
+    $this->get('/orders')->assertStatus(500);
+
+    expect($this->logLines()[0])->toContain('ERROR: Out of stock {"exception":"[object] (DomainException');
+});
+
+it('records the signed-in user', function (): void {
+    Route::get('/orders', function (): void {
+        Auth::setUser((new User)->forceFill(['id' => 1207]));
+
+        throw new DomainException;
+    });
+
+    $this->get('/orders')->assertStatus(500);
+
+    expect(recordsOf($this->directory, 'exception')[0]['user'])->toBe('1207')
+        ->and(array_map(gettype(...), recordsOf($this->directory, 'exception')[0]))->toBe(specifiedTypes('exception'));
+});
+
+it('tells failing queries on different lines apart', function (): void {
+    $base = $this->useApplicationFiles(['app/Orders.php' => <<<'PHP'
+        use Illuminate\Support\Facades\DB;
+
+        return function () {
+            rescue(fn () => DB::select('select * from missing where a = ?', ['marker']));
+            rescue(fn () => DB::select('select * from missing where a = ?', ['marker']));
+        };
+        PHP]);
+    Route::get('/orders', require "{$base}/app/Orders.php");
+
+    $this->get('/orders')->assertOk();
+
+    expect(array_map(
+        fn (array $record): array => [$record['message'], $record['file'], $record['line']],
+        recordsOf($this->directory, 'exception'),
+    ))->toBe([
+        ['SQLSTATE[HY000] select * from missing where a = ?', 'app/Orders.php', 5],
+        ['SQLSTATE[HY000] select * from missing where a = ?', 'app/Orders.php', 6],
+    ]);
+});
+
+it('never writes an absolute path', function (): void {
+    $base = $this->useApplicationFiles(['app/Orders.php' => <<<'PHP'
+        return function () {
+            report(new class('anonymous') extends DomainException {});
+            (require __DIR__.'/../../outside.php')();
+        };
+        PHP]);
+    file_put_contents("{$this->directory}/outside.php", '<?php return fn () => throw new LogicException;');
+    Route::get('/orders', require "{$base}/app/Orders.php");
+
+    $this->get('/orders')->assertStatus(500);
+
+    expect(array_map(
+        fn (array $record): array => [$record['class'], $record['file']],
+        recordsOf($this->directory, 'exception'),
+    ))->toBe([['DomainException@anonymous', 'app/Orders.php'], ['LogicException', 'outside.php']])
+        ->and(spoolBytes($this->directory))->not->toContain($this->directory)->not->toContain(dirname(__DIR__));
+});
+
+it('never writes a bound value or the url of a failed call', function (): void {
+    Http::fake(['*' => Http::failedConnection()]);
+    Route::get('/orders', function (): void {
+        try {
+            DB::select('select * from missing where a = ?', ['marker']);
+        } catch (Throwable $exception) {
+            report($exception);
+            report(new DomainException("Import: {$exception->getMessage()}"));
+            report(new DomainException('marker', previous: $exception));
+        }
+
+        try {
+            DB::select('select ? as "a", ? as "b"', [['marker'], "marker) \n marker"]);
+        } catch (Throwable $exception) {
+            report($exception);
+            report(new RuntimeException("Import: {$exception->getMessage()}"));
+        }
+
+        try {
+            Http::get('https://marker:marker@example.com/marker?token=marker');
+        } catch (ConnectionException $exception) {
+            expect($exception->getMessage())->toContain('/marker?token=marker');
+            report(new RuntimeException("Import: {$exception->getMessage()}"));
+
+            throw $exception;
+        }
+    });
+
+    $this->get('/orders')->assertStatus(500);
+
+    expect(recordsOf($this->directory, 'exception'))->toHaveCount(7)
+        ->and(spoolBytes($this->directory))->not->toContain('marker');
+});
+
+final class ThrowingMiddleware
+{
+    public function handle(): never
+    {
+        throw new LogicException('Before any route.');
+    }
+}
