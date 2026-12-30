@@ -36,9 +36,13 @@ final class Recorder
 
     private const int MAX_BYTES = 1024 ** 2;
 
+    private const int MAX_NAME_BYTES = 2100;
+
     private ?string $traceId = null;
 
     private ?string $executionId = null;
+
+    private string $requestName = '';
 
     /** The records that wait to be written, one per line. */
     private string $lines = '';
@@ -98,11 +102,16 @@ final class Recorder
     }
 
     /**
-     * What the current request is called, such as `GET /products/{product}`. Empty while no route is known.
+     * What the current request is called, such as `GET /products/{product}`. Empty while no route is known, and
+     * worked out once from then on, because every log line has it.
      */
     public function requestName(): string
     {
-        return RequestRecord::of($this->currentRequest())->name();
+        if ($this->requestName === '') {
+            $this->requestName = Text::clean(RequestRecord::of($this->currentRequest())->name(), self::MAX_NAME_BYTES);
+        }
+
+        return $this->requestName;
     }
 
     /**
@@ -194,6 +203,7 @@ final class Recorder
     {
         $this->traceId = null;
         $this->executionId = null;
+        $this->requestName = '';
         $this->lines = '';
         $this->count = 0;
         $this->respondedAt = null;

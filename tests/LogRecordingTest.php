@@ -145,6 +145,46 @@ it('never writes a bound value of a query error', function (): void {
         ->and(spoolBytes($this->directory))->not->toContain('marker');
 });
 
+it('never writes the path of the application', function (): void {
+    $base = $this->useApplicationFiles([
+        'app/Orders.php' => 'return fn () => throw new DomainException("Failed in ".__FILE__);',
+        'resources/views/order.blade.php' => '?>{{ $order }}',
+    ]);
+    config(['view.paths' => ["{$base}/resources/views"], 'view.compiled' => $base]);
+    Route::get('/orders', function () use ($base): string {
+        foreach ([require "{$base}/app/Orders.php", fn () => view('order')->render()] as $failure) {
+            try {
+                $failure();
+            } catch (Throwable $exception) {
+                report($exception);
+                Log::error($exception->getTraceAsString(), ['trace' => $exception->getTraceAsString(), "{$base}/key" => $base]);
+                Log::error('As JSON: '.json_encode(['file' => $exception->getFile(), 'trace' => (string) $exception]));
+            }
+        }
+
+        return 'orders';
+    });
+
+    $this->get('/orders')->assertOk();
+
+    expect(array_column(recordsOf($this->directory, 'exception'), 'message'))->toBe([
+        'Failed in app/Orders.php',
+        'Undefined variable $order (View: resources/views/order.blade.php)',
+    ])
+        ->and(recordsOf($this->directory, 'log'))->toHaveCount(6)
+        ->and(spoolBytes($this->directory))->not->toContain(basename($this->directory));
+});
+
+it('gives each request its own name', function (): void {
+    Route::get('/first', fn () => Log::info('One.') ?? Log::info('Two.') ?? 'first');
+    Route::get('/second', fn () => Log::info('Three.') ?? 'second');
+
+    $this->get('/first')->assertOk();
+    $this->get('/second')->assertOk();
+
+    expect(array_column(recordsOf($this->directory, 'log'), 'execution_name'))->toBe(['GET /first', 'GET /first', 'GET /second']);
+});
+
 it('never writes the url of a failed call', function (): void {
     Http::fake(['*' => Http::failedConnection()]);
     Route::get('/orders', function (): string {
@@ -152,7 +192,7 @@ it('never writes the url of a failed call', function (): void {
             Http::get('https://marker:marker@example.com/marker?token=marker');
         } catch (ConnectionException $exception) {
             report($exception);
-            Log::error("Call: {$exception->getMessage()}", ['exception' => $exception, 'text' => $exception->getMessage()]);
+            Log::error("Call: {$exception->getMessage()}", ['exception' => $exception, 'text' => $exception->getMessage(), 'json' => json_encode(['message' => $exception->getMessage()])]);
         }
 
         return 'orders';

@@ -16,6 +16,7 @@ it('records a request that ends in a fatal error', function (string $uri, string
         ->and($records[3]['duration'])->toBeGreaterThan(0)
         ->and(array_unique(array_column($records, 'execution_id')))->toHaveCount(1)
         ->and($output)->toContain('Server Error')->toBe(endFatally($this->directory, $uri, enabled: false))
+        ->and(spoolBytes($this->directory))->not->toContain(basename($this->directory))
         ->and($spool)->not->toBeDirectory();
 })->with([
     'a function declared twice' => ['/declared-twice/7', '/declared-twice/{item}', 'Cannot redeclare'],

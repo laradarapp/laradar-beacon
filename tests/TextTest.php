@@ -41,9 +41,51 @@ it('keeps only the scheme and host of a url', function (string $text, string $cl
     'quoted' => ['{"url":"https://example.com/marker"}', '{"url":"https://example.com/[redacted]"}'],
     'several' => ["http://a.test/marker\nhttps://[::1]:80/marker", "http://a.test/[redacted]\nhttps://[::1]/[redacted]"],
     'other scheme' => ['mysql://root:marker@db/shop', 'mysql://db/[redacted]'],
+    'slashes escaped for json' => ['{"url":"https:\/\/marker:marker@example.com\/marker?marker"}', '{"url":"https:\/\/example.com/[redacted]"}'],
+    'slashes escaped twice' => ['https:\\\\/\\\\/example.com\\\\/marker', 'https:\\\\/\\\\/example.com/[redacted]'],
     'file' => ['file:///home/marker/x.php', 'file:///[redacted]'],
     'letters before the scheme' => ['1https://example.com/marker .http://b.test/marker', '1https://example.com/[redacted] .http://b.test/[redacted]'],
 ]);
+
+it('makes paths within the application relative', function (string $text, string $clean): void {
+    $base = $this->useApplicationFiles([]);
+    symlink($base, "{$this->directory}/current");
+    $this->app->setBasePath("{$this->directory}/current");
+    $given = "{$this->directory}/current";
+    $resolved = realpath($base);
+
+    foreach ([$given, $resolved] as $path) {
+        $plain = str_replace('BASE', $path, $text);
+        $escaped = str_replace('BASE', str_replace('/', '\/', $path), $text);
+
+        expect(Text::clean($plain, 1000))->toBe($clean)
+            ->and(Text::clean($escaped, 1000))->toBe($clean);
+    }
+})->with([
+    'a fatal error of php' => [
+        'Cannot redeclare function total() (previously declared in BASE/app/helpers.php:3)',
+        'Cannot redeclare function total() (previously declared in app/helpers.php:3)',
+    ],
+    'a view error of laravel' => [
+        'Undefined variable $order (View: BASE/resources/views/order.blade.php)',
+        'Undefined variable $order (View: resources/views/order.blade.php)',
+    ],
+    'a stack trace' => [
+        "#0 BASE/app/Orders.php(12): total()\n#1 BASE/vendor/laravel/framework/src/Illuminate/Routing/Route.php(261): {closure}()",
+        "#0 app/Orders.php(12): total()\n#1 vendor/laravel/framework/src/Illuminate/Routing/Route.php(261): {closure}()",
+    ],
+    'the base path itself' => ['Cannot write to BASE. See "BASE".', 'Cannot write to . See "".'],
+]);
+
+it('leaves other paths alone', function (): void {
+    $base = $this->useApplicationFiles([]);
+
+    expect(Text::clean("{$base}2/x {$base}-old/x {$base}.old/x /usr/x", 1000))->toBe("{$base}2/x {$base}-old/x {$base}.old/x /usr/x");
+
+    $this->app->setBasePath('/');
+
+    expect(Text::clean('a/b /usr/x', 1000))->toBe('a/b /usr/x');
+});
 
 it('drops what the database says about an error', function (string $text, string $clean): void {
     expect(Text::clean($text, 1000))->toBe($clean);
@@ -97,5 +139,6 @@ it('takes a megabyte of text', function (string $text): void {
     'one password' => [fn () => 'https://'.str_repeat('marker:@', 130_000)],
     'many urls' => [fn () => str_repeat('https://example.com/marker ', 40_000)],
     'a database error' => [fn () => 'SQLSTATE[23505]'.str_repeat("marker\n", 150_000)],
+    'many backslashes' => [fn () => '/'.str_repeat('\\', 1024 ** 2)],
     'invalid bytes' => [fn () => str_repeat("\xB1", 1024 ** 2)],
 ]);

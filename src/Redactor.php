@@ -35,7 +35,7 @@ final readonly class Redactor
      */
     private const array SECRET_NAMES = [
         'password', 'passwd', 'secret', 'token', 'authorization', 'cookie', 'signature',
-        'api_key', 'apikey', 'card', 'cvv', 'cvc', 'ssn',
+        'api_key', 'api-key', 'apikey', 'card', 'cvv', 'cvc', 'ssn',
     ];
 
     private string $secretNames;

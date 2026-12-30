@@ -12,7 +12,7 @@ Nothing is recorded unless `LARADAR_ENABLED=true`.
 | --- | --- | --- |
 | `LARADAR_LOG_LEVEL` | `debug` | The lowest level of log lines that are recorded |
 | `LARADAR_IGNORE` | | Record types that are never recorded, separated by commas: `request`, `query`, `outgoing_request`, `exception`, `cache_event`, `log`, `user` |
-| `LARADAR_REDACT` | | More names of secret keys, separated by commas. In the context of a log line, the value of every key whose name contains one of them is replaced by `[redacted]`. These always count: `password`, `passwd`, `secret`, `token`, `authorization`, `cookie`, `signature`, `api_key`, `apikey`, `card`, `cvv`, `cvc`, `ssn` |
+| `LARADAR_REDACT` | | More names of secret keys, separated by commas. In the context of a log line, the value of every key whose name contains one of them is replaced by `[redacted]`. These always count: `password`, `passwd`, `secret`, `token`, `authorization`, `cookie`, `signature`, `api_key`, `api-key`, `apikey`, `card`, `cvv`, `cvc`, `ssn` |
 | `LARADAR_USER_NAME_ATTRIBUTE` | `name` | The attribute of the user model that holds the name |
 | `LARADAR_USER_USERNAME_ATTRIBUTE` | | The attribute that holds the username. When empty, it is `email`, or else `username` |
 

@@ -20,8 +20,13 @@ final class Text
 {
     private const string REDACTED = '[redacted]';
 
+    /** The base path that the pattern is for. It is the same for every request of a process. */
+    private static ?string $basePath = null;
+
+    private static ?string $basePathPattern = null;
+
     /**
-     * Valid UTF-8 without database values or URLs, of at most this many bytes.
+     * Valid UTF-8 without database values, URLs or the application's base path, of at most this many bytes.
      */
     public static function clean(string $text, int $maxBytes = PHP_INT_MAX): string
     {
@@ -29,15 +34,15 @@ final class Text
             $text = mb_scrub($text, 'UTF-8');
         }
 
-        // Nearly every text ends here, and there are many in a request.
+        // Nearly every text ends here, and there are many in a request. Without a slash there is no URL and no path.
         if (strlen($text) <= $maxBytes
-            && ! str_contains($text, '://')
+            && ! str_contains($text, '/')
             && ! str_contains($text, 'SQLSTATE[')
             && ! str_contains($text, ' (Connection: ')) {
             return $text;
         }
 
-        return self::cut(self::withoutUrls(self::withoutDatabaseValues($text)), $maxBytes);
+        return self::cut(self::withoutBasePath(self::withoutUrls(self::withoutDatabaseValues($text))), $maxBytes);
     }
 
     /**
@@ -87,16 +92,55 @@ final class Text
     }
 
     /**
-     * Keep only the scheme and host of absolute URLs.
+     * Keep only the scheme and host of absolute URLs, also of those with slashes escaped for JSON.
      */
     private static function withoutUrls(string $text): string
     {
         // Possessive and only from the start of a word, so that a long text takes one pass.
         return (string) preg_replace_callback(
-            '~(?<![a-z0-9+.\-])([a-z0-9+.\-]*+)://([^\x00-\x20"<>]*+)~i',
-            fn (array $url): string => "{$url[1]}://".self::host($url[2]).'/'.self::REDACTED,
+            '~(?<![a-z0-9+.\-])([a-z0-9+.\-]*+):(\\\\*+/\\\\*+/)([^\x00-\x20"<>]*+)~i',
+            fn (array $url): string => "{$url[1]}:{$url[2]}".self::host($url[3]).'/'.self::REDACTED,
             $text,
         );
+    }
+
+    /**
+     * Make paths within the application relative to it, as in an exception's location.
+     */
+    private static function withoutBasePath(string $text): string
+    {
+        $base = rtrim(base_path(), '/');
+
+        if ($base !== self::$basePath) {
+            self::$basePath = $base;
+            self::$basePathPattern = self::basePathPattern($base);
+        }
+
+        return self::$basePathPattern === null ? $text : (string) preg_replace(self::$basePathPattern, '', $text);
+    }
+
+    /**
+     * Matches the base path as given and as resolved, because deployments often reach a release through a link,
+     * and each of them also with slashes escaped for JSON.
+     */
+    private static function basePathPattern(string $base): ?string
+    {
+        // The longest first, because one may end with the other.
+        $paths = array_filter([$base, rtrim((string) @realpath($base), '/')], fn (string $path): bool => $path !== '');
+        usort($paths, fn (string $a, string $b): int => strlen($b) <=> strlen($a));
+
+        if ($paths === []) {
+            return null;
+        }
+
+        $paths = array_map(
+            fn (string $path): string => str_replace('/', '\\\\*+/', preg_quote($path, '~')),
+            array_unique($paths),
+        );
+
+        // Only from the start of a run of backslashes, so that a long one takes one pass. A longer name that
+        // starts the same is another directory.
+        return '~(?<!\\\\)(?:'.implode('|', $paths).')(?:\\\\*+/|(?!\w|-|\.\w))~';
     }
 
     /**

@@ -28,8 +28,6 @@ final readonly class LogRecorder
 
     private const int MAX_CONTEXT_BYTES = 65_536;
 
-    private const int MAX_NAME_BYTES = 2100;
-
     /** @var list<string> */
     private array $skippedLevels;
 
@@ -67,7 +65,7 @@ final readonly class LogRecorder
                     : Text::clean($message, self::MAX_MESSAGE_BYTES),
                 'context' => $this->context($event->context),
                 'execution_type' => 'request',
-                'execution_name' => Text::clean($this->recorder->requestName(), self::MAX_NAME_BYTES),
+                'execution_name' => $this->recorder->requestName(),
             ]);
         } catch (Throwable $fault) {
             $this->faults->report($fault);

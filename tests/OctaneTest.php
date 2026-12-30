@@ -34,6 +34,7 @@ beforeEach(function (): void {
         return $user;
     });
     Route::get('/guest', fn () => DB::select("select 'guest'") ? 'guest' : '');
+    Route::get('/log', fn () => Log::info('A line.') ?? 'log');
 });
 
 it('shares nothing between the requests of one process', function (): void {
@@ -66,6 +67,15 @@ it('leaves nothing of a request that never finished to the next', function (): v
     expect(array_column(records($this->directory), 'type'))->toBe(['query', 'request'])
         ->and(spoolBytes($this->directory))->not->toContain('alice');
 });
+
+it('never gives a request the name of an earlier one', function (bool $terminate): void {
+    handleUnderOctane($this->app, '/as/alice', $terminate);
+    handleUnderOctane($this->app, '/log');
+
+    $logs = recordsOf($this->directory, 'log');
+
+    expect(end($logs)['execution_name'])->toBe('GET /log');
+})->with(['finished' => true, 'never finished' => false]);
 
 it('registers its listeners once', function (): void {
     $listeners = fn (): array => array_map(

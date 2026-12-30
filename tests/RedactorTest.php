@@ -32,7 +32,7 @@ it('replaces the whole value of a secret key', function (array $context, array $
 it('knows the default names', function (string $name): void {
     expect((new Redactor)->redact([$name => 'marker', 'iban' => 'kept']))->toBe([$name => '[redacted]', 'iban' => 'kept']);
 })->with([
-    'password', 'passwd', 'secret', 'token', 'authorization', 'cookie', 'signature', 'api_key', 'apikey', 'card', 'cvv', 'cvc', 'ssn',
+    'password', 'passwd', 'secret', 'token', 'authorization', 'cookie', 'signature', 'api_key', 'api-key', 'apikey', 'card', 'cvv', 'cvc', 'ssn',
 ]);
 
 it('turns every value into a plain one', function (mixed $value, mixed $expected): void {
