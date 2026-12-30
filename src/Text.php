@@ -59,6 +59,16 @@ final class Text
     }
 
     /**
+     * The name of a class. That of an anonymous one goes on with its file, which is left out.
+     *
+     * @param  mixed  $class  Anything but text gives an empty name
+     */
+    public static function className(mixed $class, int $maxBytes): string
+    {
+        return is_string($class) ? self::identifier(substr($class, 0, strcspn($class, "\0")), $maxBytes) : '';
+    }
+
+    /**
      * Valid UTF-8 without database values, URLs, the path of a request, the body of a response or the source code
      * of a cached route, of at most this many bytes.
      *

@@ -67,8 +67,7 @@ final readonly class JobName
             };
         }
 
-        // The name of an anonymous class goes on with its file.
-        return Text::identifier(self::before("\0", $class), self::MAX_CLASS_BYTES);
+        return Text::className($class, self::MAX_CLASS_BYTES);
     }
 
     /**

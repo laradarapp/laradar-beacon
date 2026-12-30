@@ -22,6 +22,8 @@ use Illuminate\Foundation\Http\Kernel;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Log\Context\Events\ContextDehydrating;
 use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Mail\Events\MessageSending;
+use Illuminate\Mail\Events\MessageSent;
 use Illuminate\Queue\Events\JobAttempted;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobPopping;
@@ -127,6 +129,12 @@ final class BeaconServiceProvider extends ServiceProvider
 
         if (! in_array('cache_event', $ignored, true)) {
             $events->listen(array_keys(CacheRecorder::EVENTS), (new CacheRecorder($recorder, $faults))->cacheUsed(...));
+        }
+
+        if (! in_array('mail', $ignored, true)) {
+            $mail = new MailRecorder($recorder, $faults);
+            $events->listen(MessageSending::class, $mail->messageSending(...));
+            $events->listen(MessageSent::class, $mail->messageSent(...));
         }
 
         if (! in_array('log', $ignored, true)) {

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use Illuminate\Auth\GenericUser;
 use Illuminate\Foundation\Console\Kernel as ConsoleKernel;
+use Illuminate\Mail\Message;
+use Illuminate\Mail\SentMessage;
 use Illuminate\Queue\WorkerOptions;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
@@ -11,6 +13,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schedule;
@@ -58,6 +61,11 @@ it('leaves the application alone when a hook fails', function (Closure $action):
     'handled exception' => [fn () => report(new DomainException('Out of stock'))],
     'cache event' => [fn () => Cache::get('products', 'none')],
     'log' => [fn () => Log::warning('A line.')],
+    'mail' => [function (): string {
+        config(['mail.default' => 'array']);
+
+        return Mail::raw('A message.', fn (Message $message) => $message->to('zoe@example.com')) instanceof SentMessage ? 'sent' : 'not sent';
+    }],
 ]);
 
 it('leaves work outside a request alone when a hook fails', function (Closure $work): void {
