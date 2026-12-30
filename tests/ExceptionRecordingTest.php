@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
 use Laravel\SerializableClosure\SerializableClosure;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 beforeEach(function (): void {
     useDatabase();
@@ -155,6 +156,26 @@ it('never writes an absolute path', function (): void {
         recordsOf($this->directory, 'exception'),
     ))->toBe([['DomainException@anonymous', 'app/Orders.php'], ['LogicException', 'outside.php']])
         ->and(spoolBytes($this->directory))->not->toContain($this->directory)->not->toContain(dirname(__DIR__));
+});
+
+it('never writes the path that was asked for', function (): void {
+    $this->app->make(ExceptionHandler::class)->stopIgnoring(HttpException::class);
+    Route::post('/reset/{token}', fn () => 'reset');
+    Route::post('/{page}', fn () => 'page')->where('page', 'marker');
+
+    $this->get('/nope/marker')->assertNotFound();
+    $this->get('/marker-too')->assertNotFound();
+    $this->get('/reset/marker')->assertStatus(405);
+    $this->get('/marker')->assertStatus(405);
+
+    expect(array_column(recordsOf($this->directory, 'exception'), 'message'))->toBe([
+        'The route [redacted] could not be found.',
+        'The route [redacted] could not be found.',
+        'The GET method is not supported for route [redacted]. Supported methods: POST.',
+        'The GET method is not supported for route [redacted]. Supported methods: POST.',
+    ])
+        ->and(array_column(recordsOf($this->directory, 'log'), 'message'))->toHaveCount(4)
+        ->and(spoolBytes($this->directory))->not->toContain('marker');
 });
 
 it('never writes the source code of a cached route', function (): void {

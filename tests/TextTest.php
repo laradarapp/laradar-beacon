@@ -91,6 +91,27 @@ it('leaves other paths alone', function (): void {
     expect(Text::clean('a/b /usr/x', 1000))->toBe('a/b /usr/x');
 });
 
+it('drops the path that was asked for', function (string $text, string $clean): void {
+    expect(Text::clean($text))->toBe($clean)
+        ->and(Text::identifier($text))->toBe($clean);
+})->with([
+    'unknown, one segment' => ['The route marker could not be found.', 'The route [redacted] could not be found.'],
+    'unknown' => ['Failed: The route nope/marker could not be found. Sorry.', 'Failed: The route [redacted] could not be found. Sorry.'],
+    'wrong method' => [
+        'The GET method is not supported for route reset/marker. Supported methods: POST.',
+        'The GET method is not supported for route [redacted]. Supported methods: POST.',
+    ],
+    'wrong method, one segment' => [
+        'The GET method is not supported for route marker. Supported methods: POST.',
+        'The GET method is not supported for route [redacted]. Supported methods: POST.',
+    ],
+    'both' => [
+        'The route a could not be found. The route b could not be found.',
+        'The route [redacted] could not be found. The route [redacted] could not be found.',
+    ],
+    'another sentence' => ['The route is closed.', 'The route is closed.'],
+]);
+
 it('drops what the database says about an error', function (string $text, string $clean): void {
     expect(Text::clean($text, 1000))->toBe($clean);
 })->with([
@@ -143,6 +164,7 @@ it('takes a megabyte of text', function (string $text): void {
     'one password' => [fn () => 'https://'.str_repeat('marker:@', 130_000)],
     'many urls' => [fn () => str_repeat('https://example.com/marker ', 40_000)],
     'a database error' => [fn () => 'SQLSTATE[23505]'.str_repeat("marker\n", 150_000)],
+    'many routes' => [fn () => str_repeat('The route ', 100_000)],
     'many backslashes' => [fn () => '/'.str_repeat('\\', 1024 ** 2)],
     'invalid bytes' => [fn () => str_repeat("\xB1", 1024 ** 2)],
 ]);

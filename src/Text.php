@@ -11,6 +11,7 @@ use function mb_check_encoding;
 use function preg_match;
 use function str_contains;
 use function strlen;
+use function strtolower;
 use function substr;
 
 /**
@@ -19,6 +20,9 @@ use function substr;
 final class Text
 {
     private const string REDACTED = '[redacted]';
+
+    /** What a text without a slash has when a rule applies to it. Each has a capital letter, which identifier() relies on. */
+    private const array SIGNS = ['SQLSTATE[', '(Connection: ', 'The '];
 
     /** The base path that the pattern is for. It is the same for every request of a process. */
     private static ?string $basePath = null;
@@ -36,7 +40,7 @@ final class Text
     }
 
     /**
-     * Valid UTF-8 without database values or URLs, of at most this many bytes.
+     * Valid UTF-8 without database values, URLs or the path of a request, of at most this many bytes.
      *
      * For what names or groups something, such as a cache key, SQL or the pattern of a route. These keep what looks
      * like the base path: `/app` is where many containers keep the application, and as well the start of a route.
@@ -47,16 +51,12 @@ final class Text
             $text = mb_scrub($text, 'UTF-8');
         }
 
-        // Nearly every text ends here, and there are many in a request. The searches are wider than the rules:
-        // one that starts with a space would stop at each space of a query.
-        if (strlen($text) <= $maxBytes
-            && ! str_contains($text, '/')
-            && ! str_contains($text, 'SQLSTATE[')
-            && ! str_contains($text, '(Connection: ')) {
+        // Nearly every text ends here, and there are many in a request. Every rule needs a slash or a capital letter.
+        if (strlen($text) <= $maxBytes && ! str_contains($text, '/') && (strtolower($text) === $text || ! self::needsRules($text))) {
             return $text;
         }
 
-        return self::cut(self::withoutUrls(self::withoutDatabaseValues($text)), $maxBytes);
+        return self::cut(self::withoutUrls(self::withoutDatabaseValues(self::withoutRequestPath($text))), $maxBytes);
     }
 
     /**
@@ -83,6 +83,27 @@ final class Text
         } while (($exception = $exception->getPrevious()) instanceof Throwable);
 
         return null;
+    }
+
+    /**
+     * Whether a rule applies to a text without a slash.
+     */
+    private static function needsRules(string $text): bool
+    {
+        return array_any(self::SIGNS, fn (string $sign): bool => str_contains($text, $sign));
+    }
+
+    /**
+     * Laravel's messages for an unknown path and for a wrong method quote the path that was asked for. It is raw,
+     * so there is no white space in it.
+     */
+    private static function withoutRequestPath(string $text): string
+    {
+        return (string) preg_replace(
+            ['/(The route )\S*+(?= could not be found)/', '/(method is not supported for route )\S*+/'],
+            ['$1'.self::REDACTED, '$1'.self::REDACTED.'.'],
+            $text,
+        );
     }
 
     private static function queryMessage(QueryException $error, int $maxBytes): string
