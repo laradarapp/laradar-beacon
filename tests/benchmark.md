@@ -13,27 +13,27 @@ of which only the event is raised, because writing such a line takes Laravel far
 ## Figures on Linux
 
 This is what the budget is meant for. A Debian 13 server (x86_64) with 4 shared vCPUs and ext4, idle but for the benchmark, 30 December 2026, PHP 8.3.38 and 8.4.29.
-The benchmark ran three times with each PHP version, in turn, 20 seconds apart, on commit `627eb79` and then on `4cc338e`. The load average of the last minute was 0.02 to 0.72
-before each run of the first and 0.62 to 0.85 before each of the second, which is the benchmark itself. Each column has the three results, in ms or MB. Figures in bold are over budget.
+The benchmark ran three times with each PHP version, in turn, 20 seconds apart, on commits `627eb79`, `4cc338e` and `0b6934d`, which is the current code. The load average of the last minute was
+0.00 to 0.85 before each run, most of it from the benchmark itself. Each column has the three results, in ms or MB. Figures in bold are over budget.
 
-| Shape | Figure | Budget | PHP | `627eb79` | `4cc338e` |
-| --- | --- | --- | --- | --- | --- |
-| 100 records | in the request, without writes | 0.25 ms | 8.3 | **0.424, 0.458, 0.470** | 0.201, 0.163, 0.224 |
-| | | | 8.4 | **0.395, 0.414, 0.465** | 0.227, 0.232, 0.213 |
-| 500 records | in the request, without writes | 1 ms | 8.3 | **1.711, 1.867, 1.887** | 0.682, 0.955, 0.734 |
-| | | | 8.4 | **1.906, 1.773, 1.794** | 0.757, 0.539, 0.818 |
-| 500 ordinary records | each write during the request | 1 ms | 8.3 | 0.193, 0.187, 0.193 | 0.771, 0.757, 0.768 |
-| | | | 8.4 | 0.193, 0.192, 0.186 | 0.753, 0.755, 0.744 |
-| 100 records | after the response | 0.5 ms | 8.3 | 0.153, 0.156, 0.157 | 0.295, 0.292, 0.301 |
-| | | | 8.4 | 0.151, 0.152, 0.155 | 0.288, 0.290, 0.288 |
-| 500 records | extra peak memory | 1 MB | 8.3, 8.4 | 0.123 | 0.266 |
+| Shape | Figure | Budget | PHP | `627eb79` | `4cc338e` | `0b6934d` |
+| --- | --- | --- | --- | --- | --- | --- |
+| 100 records | in the request, without writes | 0.25 ms | 8.3 | **0.424, 0.458, 0.470** | 0.201, 0.163, 0.224 | 0.217, 0.205, 0.203 |
+| | | | 8.4 | **0.395, 0.414, 0.465** | 0.227, 0.232, 0.213 | **0.267**, 0.222, 0.219 |
+| 500 records | in the request, without writes | 1 ms | 8.3 | **1.711, 1.867, 1.887** | 0.682, 0.955, 0.734 | 0.653, 0.646, 0.949 |
+| | | | 8.4 | **1.906, 1.773, 1.794** | 0.757, 0.539, 0.818 | 0.677, 0.667, 0.945 |
+| 500 ordinary records | each write during the request | 1 ms | 8.3 | 0.193, 0.187, 0.193 | 0.771, 0.757, 0.768 | 0.783, 0.767, 0.777 |
+| | | | 8.4 | 0.193, 0.192, 0.186 | 0.753, 0.755, 0.744 | 0.767, 0.768, 0.751 |
+| 100 records | after the response | 0.5 ms | 8.3 | 0.153, 0.156, 0.157 | 0.295, 0.292, 0.301 | 0.298, 0.291, 0.292 |
+| | | | 8.4 | 0.151, 0.152, 0.155 | 0.288, 0.290, 0.288 | 0.298, 0.292, 0.295 |
+| 500 records | extra peak memory | 1 MB | 8.3, 8.4 | 0.123 | 0.266 | 0.266 |
 
-On `4cc338e`, both PHP versions: a write of 1 MB takes 0.63 to 0.66 ms, and just under 1 MB after the response 0.63 to 0.69 ms, both of 5 ms. A large context takes 1.57 to 1.61 ms
+On `0b6934d`, both PHP versions: a write of 1 MB takes 0.63 to 0.66 ms, and just under 1 MB after the response 0.65 to 0.69 ms, both of 5 ms. A large context takes 1.57 to 1.61 ms
 in the request, of 5 ms. The extra memory of just under 1 MB is 0.994 MB of 4, and that of a large context 0.848 MB of 1.
 
-**Everything is within budget.** The time in the request varies: single runs lie between -0.15 and 0.35 ms for 100 records, and between 0.24 and 1.38 ms for 500, so one benchmark
-in several may still end over budget. A version that differs only in how a context that is too large is let go had 1.047 ms for 500 records once in four benchmarks.
-With 60 pairs of runs instead of five, 100 records took 0.231 and 0.235 ms with PHP 8.3 and 0.241 and 0.229 ms with 8.4, which leaves little room.
+**The typical time is within every budget, but one benchmark of these six was over it for 100 records.** The five runs behind that 0.267 ms were 0.339, 0.205, 0.253, 0.335 and 0.267. Single runs lie between 0.10 and 0.65 ms
+for 100 records and between 0.39 and 1.40 ms for 500, so a median of five varies by more than the room that is left. With 60 pairs of runs instead of five, measured twice, 100 records took
+0.234 and 0.222 ms with PHP 8.3 and 0.224 and 0.238 ms with 8.4. On the commit before the last three they took 0.238 and 0.237 ms, and 0.233 and 0.215 ms. In processor instructions the two differ by less than 2%.
 
 What moved is the encoding: queries, cache events and small log lines are made safe, redacted and encoded when they are written, which is after the response unless 500 records or 1 MB wait.
 The time after the response and the write of 500 records grew by it, and an application that makes more than 500 records still pays for that write during the request.
