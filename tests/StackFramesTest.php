@@ -186,6 +186,30 @@ it('does not say which function contains a warning', function (): void {
         ->and($exception['frames'][1]['file'])->toContain('HandleExceptions.php');
 });
 
+it('does not say that a file with a syntax error is in the function that loaded it', function (): void {
+    $base = $this->useApplicationFiles([
+        'app/Broken.php' => '$broken = ;',
+        'app/Load.php' => <<<'PHP'
+            function load_broken(): void
+            {
+                require __DIR__.'/Broken.php';
+            }
+
+            return fn () => load_broken();
+            PHP,
+    ]);
+
+    try {
+        (require "{$base}/app/Load.php")();
+    } catch (ParseError $exception) {
+        $frames = framesOf($exception);
+    }
+
+    expect($exception->getTrace()[0]['function'])->toBe('load_broken')
+        ->and($frames[0])->toBe(['file' => 'app/Broken.php', 'line' => $exception->getLine(), 'class' => '', 'function' => ''])
+        ->and($frames[1])->toMatchArray(['file' => 'app/Load.php', 'function' => '{closure}']);
+});
+
 it('reads the trace of an exception only when it is recorded', function (): void {
     $read = 0;
     $reads = [];

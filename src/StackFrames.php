@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Laradar\Beacon;
 
 use ErrorException;
+use ParseError;
 use Throwable;
 
 use function str_contains;
@@ -41,8 +42,9 @@ final readonly class StackFrames
 
         for ($number = 0; $number < self::MAX_FRAMES && $place !== null; $number++) {
             $caller = $callers[$number] ?? null;
-            // PHP makes one of a warning in its error handler. The trace starts with that, and not with what contains the place.
-            $function = $number === 0 && $exception instanceof ErrorException ? null : $caller;
+            // The trace of a warning starts with the error handler, and that of a file which PHP cannot read with what loaded
+            // it. Neither contains the place.
+            $function = $number === 0 && ($exception instanceof ErrorException || $exception instanceof ParseError) ? null : $caller;
             $frame = Recorder::encode([
                 'file' => Text::identifier(Location::relative($place['file'] ?? '', $basePaths), Location::MAX_FILE_BYTES),
                 'line' => $place['line'] ?? 0,
