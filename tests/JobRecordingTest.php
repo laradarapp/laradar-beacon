@@ -15,8 +15,11 @@ use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Queue\Events\JobTimedOut;
 use Illuminate\Queue\Jobs\Job as QueueJob;
+use Illuminate\Queue\Jobs\RedisJob;
+use Illuminate\Queue\Jobs\SqsJob;
 use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Queue\MaxAttemptsExceededException;
+use Illuminate\Queue\RedisQueue;
 use Illuminate\Queue\WorkerOptions;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
@@ -104,6 +107,27 @@ it('records the number of each attempt', function (): void {
 
     expect(array_column(recordsOf($this->directory, 'job_attempt'), 'attempt'))->toBe([1, 2, 1]);
 });
+
+it('knows the number of an attempt from what a queue handed out', function (Job $job): void {
+    event(new JobProcessing('other', $job));
+    event(new JobProcessed('other', $job));
+    event(new JobAttempted('other', $job));
+
+    expect(array_column(recordsOf($this->directory, 'job_attempt'), 'attempt'))->toBe([3]);
+})->with([
+    // Any call of either client fails the test.
+    'Redis, which counts the attempts before this one' => [function (): Job {
+        $body = '{"uuid":"1","job":"App\\\\Jobs\\\\Other","attempts":2}';
+
+        return new RedisJob(app(), Mockery::mock(RedisQueue::class), $body, $body, 'redis', 'default');
+    }],
+    // The class of this client is not installed.
+    'SQS, which counts this one too' => [fn (): Job => new SqsJob(app(), Mockery::mock('Aws\Sqs\SqsClient'), [
+        'MessageId' => '1',
+        'Body' => '{"uuid":"1","job":"App\\\\Jobs\\\\Other"}',
+        'Attributes' => ['ApproximateReceiveCount' => '3'],
+    ], 'sqs', 'default')],
+]);
 
 it('records an attempt without its number when that cannot be known', function (Job $job, int $faults): void {
     event(new JobProcessing('other', $job));
