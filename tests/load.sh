@@ -4,13 +4,41 @@
 #
 #     bash tests/load.sh <php-fpm>
 #
-# Starts its own php-fpm and Apache from a temporary directory, and stops exactly those. Needs macOS's httpd and ab.
+# Starts its own php-fpm and Apache from a temporary directory, and stops exactly those. Run it as an ordinary user, with `php` on the path and
+# the packages of `composer install`.
+#
+# macOS: its own httpd and ab are used, so only a php-fpm is needed.
+# Debian: apache2 (2.4.59 or later), apache2-utils, curl, and of PHP the packages fpm, cli, mbstring, sqlite3 and xml. The apache2 service itself is
+# not used and may be stopped.
+#
+# TMPDIR chooses the disk that is written to. Debian 13 keeps /tmp in memory, so name a directory on a real disk there.
 
 set -euo pipefail
 
 fpm="${1:?Usage: load.sh <php-fpm>}"
 tests="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-base="$(mktemp -d "${TMPDIR%/}/laradar-load.XXXXXX")"
+
+if [ "$(uname -s)" = Darwin ]; then
+    httpd=/usr/sbin/httpd
+    ab=/usr/sbin/ab
+    modules=/usr/libexec/apache2
+else
+    # Debian leaves this directory out of the path of ordinary users.
+    PATH="$PATH:/usr/sbin"
+    httpd="$(command -v apache2 || command -v httpd)" || { echo 'Apache was not found.' >&2; exit 1; }
+    ab="$(command -v ab)" || { echo 'ab was not found.' >&2; exit 1; }
+    modules=/usr/lib/apache2/modules
+fi
+
+# Without configuration PHP has its defaults, but where extensions are files of their own, as on Debian, it then lacks them.
+if grep -qx pdo_sqlite <<<"$("$fpm" -n -m)"; then
+    fpm_command=("$fpm" -n)
+else
+    fpm_command=("$fpm")
+fi
+
+temporary="${TMPDIR:-/tmp}"
+base="$(mktemp -d "${temporary%/}/laradar-load.XXXXXX")"
 port="$(php -r '$s = stream_socket_server("tcp://127.0.0.1:0"); echo substr(strrchr(stream_socket_get_name($s, false), ":"), 1);')"
 runs=3
 seconds=6
@@ -46,6 +74,12 @@ daemonize = no
 error_log = $base/fpm.log
 CONF
 
+# What has no file is built in, as unixd is on Debian.
+load_modules=''
+for module in mpm_event unixd authz_core env proxy proxy_fcgi; do
+    [ ! -f "$modules/mod_$module.so" ] || load_modules+="LoadModule ${module}_module $modules/mod_$module.so"$'\n'
+done
+
 cat >"$base/httpd.conf" <<CONF
 ServerRoot $base
 DefaultRuntimeDir $base
@@ -53,18 +87,20 @@ PidFile $base/httpd.pid
 ErrorLog $base/httpd.log
 ServerName localhost
 Listen 127.0.0.1:$port
-LoadModule mpm_event_module /usr/libexec/apache2/mod_mpm_event.so
-LoadModule unixd_module /usr/libexec/apache2/mod_unixd.so
-LoadModule authz_core_module /usr/libexec/apache2/mod_authz_core.so
-LoadModule env_module /usr/libexec/apache2/mod_env.so
-LoadModule proxy_module /usr/libexec/apache2/mod_proxy.so
-LoadModule proxy_fcgi_module /usr/libexec/apache2/mod_proxy_fcgi.so
-DocumentRoot $base/public
+${load_modules}DocumentRoot $base/public
 # Without a length, ab opens a connection for every request, until macOS runs out of ports.
 SetEnv ap_trust_cgilike_cl 1
 KeepAlive On
 MaxKeepAliveRequests 0
 CONF
+
+load_average() {
+    if [ -r /proc/loadavg ]; then
+        cut -d' ' -f1-3 /proc/loadavg
+    else
+        sysctl -n vm.loadavg
+    fi
+}
 
 # pool <name> <workers> <recording: true or false> <without writes: 0 or 1>
 pool() {
@@ -100,9 +136,9 @@ pool unwritten 12 true 1
 pool off-6 6 false 0
 pool on-6 6 true 0
 
-"$fpm" -n -F -y "$base/fpm.conf" 2>>"$base/fpm-output.log" &
+"${fpm_command[@]}" -F -y "$base/fpm.conf" 2>>"$base/fpm-output.log" &
 started+=($!)
-/usr/sbin/httpd -f "$base/httpd.conf" -DFOREGROUND 2>>"$base/httpd-output.log" &
+"$httpd" -f "$base/httpd.conf" -DFOREGROUND 2>>"$base/httpd-output.log" &
 started+=($!)
 
 # In place of the watcher.
@@ -117,7 +153,7 @@ started+=($!)
 attack() {
     local url="http://127.0.0.1:$port/$1/index.php/$2" output
 
-    output="$(/usr/sbin/ab -k -q -t "$4" -n 1000000 -c "$3" -e "$base/ab.csv" "$url" 2>&1)" || { echo "$output" >&2; return 1; }
+    output="$("$ab" -k -q -t "$4" -n 1000000 -c "$3" -e "$base/ab.csv" "$url" 2>&1)" || { echo "$output" >&2; return 1; }
 
     if ! grep -q '^Failed requests: *0$' <<<"$output" || grep -q '^Non-2xx\|^Keep-Alive requests: *0$' <<<"$output"; then
         echo "$output" >&2
@@ -172,7 +208,7 @@ done
 
 [ -n "$(find "$base/storage/laradar/ready" -type f | head -n 1)" ] || { echo 'Nothing was recorded.' >&2; exit 1; }
 
-echo "$("$fpm" -n -v | head -n 1) on $(uname -sm), median of $runs runs of $seconds seconds, load $(sysctl -n vm.loadavg)"
+echo "$("$fpm" -n -v | head -n 1) on $(uname -sm), median of $runs runs of $seconds seconds, load $(load_average)"
 echo
 echo '| | Endpoint | Clients | Requests/s off → on | Fewer | p99 off → on | Requests/s of each run |'
 echo '| --- | --- | --- | --- | --- | --- | --- |'
@@ -181,4 +217,4 @@ compare '12 workers' off on 12 30 nothing events
 compare '12 workers, nothing written' off unwritten 12 - nothing events
 compare '6 workers' off-6 on-6 6 - nothing events
 echo
-echo "Load afterwards: $(sysctl -n vm.loadavg)"
+echo "Load afterwards: $(load_average)"
