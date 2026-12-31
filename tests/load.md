@@ -23,8 +23,61 @@ percentile, which `php tests/benchmark.php p99` measures in one process.
 
 ## Figures on Linux
 
-This is what the budget is meant for; Octane figures are owed. A Debian 13 server (x86_64) with 4 shared vCPUs and ext4, Apache 2.4.72, 30 December 2026, PHP 8.3.38 and 8.4.29. The load generator shared the machine, which did
-nothing else. The script ran three times with each PHP version, in turn, 45 seconds apart, on commit `627eb79` and then on `4cc338e`. It is written for macOS, so stand-ins gave it the paths and commands it expects.
+This is what the budget is meant for; Octane figures are owed. Commit `0342aa3`, a Debian 13 server (x86_64) with 4 shared vCPUs and ext4, Apache 2.4.72,
+31 December 2026. The script ran as it stands, once with each PHP version, one after the other. The load generator shared the machine, which did nothing else.
+
+PHP 8.3.38. Load average of the last minute 1.97 before and 8.61 after:
+
+| | Endpoint | Clients | Requests/s off → on | Fewer | p99 off → on | Requests/s of each run |
+| --- | --- | --- | --- | --- | --- | --- |
+| 12 workers | nothing | 2 | 455 → 477 | -4.7% | 9.3 → 9.9 ms | 455, 400, 463 / 477, 485, 445 |
+| 12 workers | events | 2 | 265 → 305 | -15.1% | 15.0 → 11.5 ms | 259, 265, 267 / 316, 291, 305 |
+| 12 workers | nothing | 12 | 1163 → 978 | 15.9% of 30% | 21.6 → 24.3 ms | 1163, 1171, 1159 / 978, 969, 982 |
+| 12 workers | events | 12 | 748 → 619 | 17.2% of 30% | 31.1 → 33.5 ms | 748, 754, 737 / 612, 620, 619 |
+| 12 workers, nothing written | nothing | 12 | 1192 → 1027 | 13.8% | 20.8 → 22.8 ms | 1192, 1190, 1195 / 1045, 1027, 989 |
+| 12 workers, nothing written | events | 12 | 746 → 618 | 17.1% | 31.6 → 34.7 ms | 746, 736, 758 / 614, 618, 634 |
+| 6 workers | nothing | 6 | 1143 → 971 | 15.1% | 11.0 → 12.6 ms | 1118, 1143, 1147 / 966, 971, 971 |
+| 6 workers | events | 6 | 730 → 609 | 16.6% | 16.1 → 18.7 ms | 729, 730, 736 / 609, 607, 610 |
+
+PHP 8.4.29. Load average of the last minute 3.57 before and 8.44 after:
+
+| | Endpoint | Clients | Requests/s off → on | Fewer | p99 off → on | Requests/s of each run |
+| --- | --- | --- | --- | --- | --- | --- |
+| 12 workers | nothing | 2 | 432 → 476 | -10.0% | 9.2 → 7.4 ms | 447, 387, 432 / 493, 476, 408 |
+| 12 workers | events | 2 | 255 → 304 | -19.1% | 15.0 → 12.2 ms | 241, 255, 261 / 304, 304, 303 |
+| 12 workers | nothing | 12 | 1192 → 971 | 18.5% of 30% | 21.0 → 23.8 ms | 1185, 1200, 1192 / 997, 966, 971 |
+| 12 workers | events | 12 | 749 → 622 | 16.9% of 30% | 30.8 → 33.5 ms | 756, 744, 749 / 612, 635, 622 |
+| 12 workers, nothing written | nothing | 12 | 1195 → 1040 | 13.0% | 20.9 → 23.1 ms | 1211, 1191, 1195 / 1046, 1040, 975 |
+| 12 workers, nothing written | events | 12 | 751 → 617 | 17.8% | 29.8 → 34.7 ms | 755, 746, 751 / 613, 619, 617 |
+| 6 workers | nothing | 6 | 1136 → 958 | 15.7% | 10.8 → 12.5 ms | 1136, 1152, 1131 / 955, 958, 966 |
+| 6 workers | events | 6 | 733 → 610 | 16.7% | 16.2 → 18.6 ms | 741, 719, 733 / 610, 592, 615 |
+
+**With 12 clients it is within budget:** 15.9 to 18.5% fewer requests, of 30%.
+
+**With 2 clients there is no usable figure.** 5 to 19% *more* requests came through with the package than without. The package cannot make requests faster, so this
+does not show that the budget of 15% is met: something in how the machine runs a light load outweighs the cost.
+
+The 99th percentile added after the response was 0.384 ms with PHP 8.3 and 0.396 ms with PHP 8.4, of 2 ms.
+
+`composer benchmark` on the same commit and machine, right before, each figure the median of five runs, in ms:
+
+| Shape | Figure | Budget | PHP 8.3.38 | PHP 8.4.29 |
+| --- | --- | --- | --- | --- |
+| 100 records | in the request, without writes | 0.25 | 0.243 | 0.184 |
+| 500 records | in the request, without writes | 1 | 0.767 | 0.842 |
+| 500 records | each write during the request | 1 | 0.780 | 0.755 |
+| 1 MB | each write during the request | 5 | 0.667 | 0.626 |
+| 100 records | after the response | 0.5 | 0.300 | 0.295 |
+| Just under 1 MB | after the response | 5 | 0.696 | 0.650 |
+| Large context | in the request, without writes | 5 | 1.590 | 1.634 |
+
+All are within budget, but **with PHP 8.3 the figure for 100 records in the request is close to its limit.** Single runs of it, with both PHP versions, lay between 0.136 and
+0.298 ms, so another benchmark may end over it.
+
+### Earlier on Linux
+
+A Debian 13 server (x86_64) with 4 shared vCPUs and ext4, Apache 2.4.72, 30 December 2026, PHP 8.3.38 and 8.4.29. The load generator shared the machine, which did
+nothing else. The script ran three times with each PHP version, in turn, 45 seconds apart, on commit `627eb79` and then on `4cc338e`. That was an earlier form of the script, which measured the same.
 On `4cc338e` the load average of the last minute was 0.39 before the first run, about 4 before the others, from the one before, and 8 to 9 after each. The table has the three results: how many requests a second fewer come through with the package.
 
 | | Endpoint | Clients | Budget | PHP | `627eb79` | `4cc338e` |
