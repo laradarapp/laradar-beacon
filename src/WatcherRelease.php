@@ -15,8 +15,8 @@ final readonly class WatcherRelease
      * @param  array<string, string>  $checksums  The SHA-256 of each binary in lower-case hexadecimal digits, by its name
      */
     public function __construct(
-        public string $version = '0.1.0-rc.1',
-        public string $address = 'https://github.com/laradarapp/laradar-watcher/releases/download/v0.1.0-rc.1',
+        public string $version = '0.1.0',
+        public string $address = 'https://github.com/laradarapp/laradar-watcher/releases/download/v0.1.0',
         public array $checksums = [
             'laradar-watcher-linux-arm64' => '7fe92126e92b9fdf2966a9867b216d86a84ecf02715e322c76c165ee8d1d8e32',
             'laradar-watcher-linux-x86_64' => '2b6dcf8c60b69b3823eb6fadf38b902438430d861522e78eb88e1214050ead85',
