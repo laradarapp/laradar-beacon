@@ -187,6 +187,7 @@ Recording is on when `LARADAR_TOKEN` is set, unless `LARADAR_ENABLED` says other
 | `LARADAR_SAMPLE_JOBS` | `1` | The same for the attempts of queued jobs that a worker runs |
 | `LARADAR_SAMPLE_COMMANDS` | `1` | The same for artisan commands |
 | `LARADAR_SAMPLE_SCHEDULED_TASKS` | `1` | The same for scheduled tasks |
+| `LARADAR_SERVER_NAME` | | What this server is called in Laradar. When empty, it is the name of the host. Set it in containers, whose host names are random and change with every deploy |
 | `LARADAR_REDACT` | | More names of secret keys, separated by commas. In the context of a log line, the value of every key whose name contains one of them is replaced by `[redacted]`. These always count: `password`, `passwd`, `secret`, `token`, `authorization`, `cookie`, `signature`, `api_key`, `api-key`, `apikey`, `card`, `cvv`, `cvc`, `ssn` |
 | `LARADAR_USER_NAME_ATTRIBUTE` | `name` | The attribute of the user model that holds the name |
 | `LARADAR_USER_USERNAME_ATTRIBUTE` | | The attribute that holds the username. When empty, it is `email`, or else `username` |
@@ -197,6 +198,8 @@ Recording is on when `LARADAR_TOKEN` is set, unless `LARADAR_ENABLED` says other
 - Commands and scheduled tasks are recorded by name, never with their arguments or options. The next point has the one exception.
 - Laravel's message about a job that timed out or was attempted too many times quotes the job's display name. In messages and log contexts it is replaced by the name the job is recorded under, but not in a cache key or another identifier: an application that puts the message there has the raw display name recorded. For `Artisan::queue()` that is the whole command line, with its arguments and options.
 - What the callbacks after a background task do, such as `then()` and `onSuccess()`, is not recorded. When one of them throws, the task is recorded as failed, with that exception.
+- The number of a job's attempt is recorded for the queue drivers `sync`, `database`, `redis` and `sqs`. Others, such as Beanstalkd's, may have to ask their server for it, so their attempts have no number.
+- An exception is recorded with its stack trace: the file, line, class and function of at most 50 calls, with files relative to the application.
 - Jobs of a batch (`Bus::batch()`) on the database queue count as attempts but not as queued, because Laravel does not announce that they are queued.
 - Work that a console command dispatches after the response, such as with `dispatchAfterResponse()`, starts a new trace.
 - Free text is not redacted: a password written into the *message* of a log line is recorded. With Laravel's `log` mailer, the application itself writes the address and subject of each mail into a log line, which is recorded as written.
@@ -211,6 +214,7 @@ Recording is on when `LARADAR_TOKEN` is set, unless `LARADAR_ENABLED` says other
 - The values bound to a query, and cached values. SQL is recorded with its placeholders, and a cache event with its key.
 - The arguments and options of commands and scheduled tasks, and the content of jobs, but for the one exception above.
 - The subject, the addresses and the content of mails, and who received a notification and what it said.
+- In a stack trace: the arguments of the functions, variables, lines of source code and absolute paths. Of a file outside the application, only the name is recorded.
 - Outgoing requests that do not go through Laravel's HTTP client, such as those made with Guzzle directly.
 
 What your code itself writes into an exception's message, a log line, the SQL of a query or a cache key is recorded with it. Of the signed-in user, the id, the name and

@@ -65,8 +65,8 @@ it('records the fields and types of the format', function (): void {
     $expected = json_decode(chunkLine(0), true);
     $record = records($this->directory)[0];
 
-    expect(array_keys($record))->toBe(array_keys($expected))
-        ->and(array_map(gettype(...), $record))->toBe(array_map(gettype(...), $expected))
+    // The samples of the first beacon have no server.
+    expect(array_map(gettype(...), $record))->toBe([...array_map(gettype(...), $expected), 'server' => 'string'])
         ->and($record['domain'])->toBe('{account}.example.com')
         ->and($record['path'])->toBe('/')
         ->and($record['trace_id'])->toBeUuid()
@@ -288,7 +288,7 @@ it('writes the others when one that waits cannot be encoded', function (): void 
     $recorder = separateRecorder($this->app, $this->directory);
     $encoder = new class implements RecordEncoder
     {
-        public function line(array $record, string $traceId, string $executionId): string
+        public function line(array $record, string $traceId, string $executionId, string $caller): string
         {
             return $record[1] === 'bad'
                 ? throw new LogicException('Not this one.')

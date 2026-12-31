@@ -12,6 +12,9 @@ use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Queue\Events\JobQueued;
 use Illuminate\Queue\Events\JobReleasedAfterException;
 use Illuminate\Queue\Events\JobTimedOut;
+use Illuminate\Queue\Jobs\DatabaseJob;
+use Illuminate\Queue\Jobs\RedisJob;
+use Illuminate\Queue\Jobs\SqsJob;
 use Illuminate\Queue\Jobs\SyncJob;
 use Throwable;
 use WeakMap;
@@ -90,6 +93,7 @@ final class JobRecorder
 
             $payload = $job->payload();
             $attempt->fields = $this->fields($payload, $job->getConnectionName(), $job->getQueue());
+            $this->recorder->attempt(fn () => $attempt->number = $this->number($job));
             $displayName = $payload['displayName'] ?? null;
 
             if (is_string($displayName)) {
@@ -216,6 +220,8 @@ final class JobRecorder
                 'duration' => $duration,
                 ...$attempt->fields,
                 'outcome' => $attempt->outcome ?? $otherwise,
+                ...($attempt->number === null ? [] : ['attempt' => $attempt->number]),
+                ...$this->recorder->server(),
             ]);
         }
 
@@ -225,6 +231,18 @@ final class JobRecorder
         } else {
             Text::forgetJob(spl_object_id($job));
         }
+    }
+
+    /**
+     * The number of the attempt. These know it from what they were taken off the queue with. Others may ask their queue over
+     * the network, as Beanstalkd's does.
+     */
+    private function number(Job $job): ?int
+    {
+        return match (true) {
+            $job instanceof SyncJob, $job instanceof DatabaseJob, $job instanceof RedisJob, $job instanceof SqsJob => $job->attempts(),
+            default => null,
+        };
     }
 
     /**

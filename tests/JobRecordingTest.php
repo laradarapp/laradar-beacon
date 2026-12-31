@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Auth\GenericUser;
 use Illuminate\Bus\Batchable;
 use Illuminate\Contracts\Debug\ExceptionHandler;
+use Illuminate\Contracts\Queue\Job;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Auth\User;
 use Illuminate\Foundation\Queue\Queueable;
@@ -13,6 +14,8 @@ use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Queue\Events\JobTimedOut;
+use Illuminate\Queue\Jobs\Job as QueueJob;
+use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Queue\MaxAttemptsExceededException;
 use Illuminate\Queue\WorkerOptions;
 use Illuminate\Support\Facades\Artisan;
@@ -26,6 +29,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
+use Laradar\Beacon\FaultLog;
 use Laradar\Beacon\Tests\Fakes;
 use Laradar\Beacon\Text;
 use Symfony\Component\Console\Input\StringInput;
@@ -91,6 +95,60 @@ it('records the fields and types of the format', function (): void {
         ->and($queued['execution_id'])->toBe($request['execution_id'])->not->toBe($attempt['execution_id'])
         ->and(array_unique([$queued['trace_id'], $request['trace_id'], $attempt['trace_id']]))->toHaveCount(1);
 });
+
+it('records the number of each attempt', function (): void {
+    dispatch(new RecordedJob(fn (RecordedJob $job) => $job->release(), tries: 3));
+    runNextJob();
+    runNextJob();
+    dispatch_sync(new RecordedJob(fn () => null));
+
+    expect(array_column(recordsOf($this->directory, 'job_attempt'), 'attempt'))->toBe([1, 2, 1]);
+});
+
+it('records an attempt without its number when that cannot be known', function (Job $job, int $faults): void {
+    event(new JobProcessing('other', $job));
+    event(new JobProcessed('other', $job));
+    event(new JobAttempted('other', $job));
+
+    $attempts = recordsOf($this->directory, 'job_attempt');
+
+    expect($attempts)->toHaveCount(1)
+        ->and($attempts[0])->not->toHaveKey('attempt')
+        ->toMatchArray(['class' => 'App\\Jobs\\Other', 'outcome' => 'processed', 'execution_name' => 'App\\Jobs\\Other'])
+        ->and(preg_grep('/'.preg_quote(FaultLog::PREFIX, '/').'/', $this->logLines()))->toHaveCount($faults);
+})->with([
+    'a queue that would have to be asked' => [fn (): Job => new class extends QueueJob implements Job
+    {
+        public function __construct()
+        {
+            $this->container = app();
+            $this->connectionName = 'sync';
+            $this->queue = 'default';
+        }
+
+        public function getJobId(): string
+        {
+            return '1';
+        }
+
+        public function getRawBody(): string
+        {
+            return '{"uuid":"1","job":"App\\\\Jobs\\\\Other"}';
+        }
+
+        public function attempts(): never
+        {
+            throw new LogicException('Never ask.');
+        }
+    }, 0],
+    'a known one that fails' => [fn (): Job => new class(app(), '{"uuid":"1","job":"App\\\\Jobs\\\\Other"}', 'sync', 'sync') extends SyncJob
+    {
+        public function attempts(): never
+        {
+            throw new LogicException('Not this time.');
+        }
+    }, 1],
+]);
 
 it('writes the records of a job before the worker goes on', function (): void {
     dispatch(new RecordedJob(fn () => DB::select("select 'inside'")));

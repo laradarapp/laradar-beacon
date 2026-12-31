@@ -10,7 +10,9 @@ use Throwable;
 
 use function array_key_first;
 use function array_key_last;
+use function function_exists;
 use function in_array;
+use function is_int;
 use function is_string;
 use function json_encode;
 use function random_int;
@@ -56,11 +58,22 @@ final class Recorder
 
     private const int MAX_NAME_BYTES = 2100;
 
+    private const int MAX_SERVER_BYTES = 255;
+
+    /**
+     * What says which execution made it. The other types are executions themselves, or log lines, which say it in their own
+     * fields.
+     */
+    private const array TYPES_WITH_CALLER = [
+        'query' => true, 'outgoing_request' => true, 'exception' => true, 'cache_event' => true,
+        'queued_job' => true, 'job_attempt' => true, 'mail' => true, 'notification' => true,
+    ];
+
     /** A record with more text is encoded at once. After a fatal error there may be little memory left to do it. */
     private const int MAX_WAITING_BYTES = 1024;
 
     /** About what a line takes besides the text of its record. */
-    private const int LINE_BYTES = 200;
+    private const int LINE_BYTES = 300;
 
     /** The same once the first record that waits is older than this when another is added. */
     private const int MAX_WAIT_NANOSECONDS = 5_000_000_000;
@@ -88,6 +101,15 @@ final class Recorder
 
     /** What became of it. */
     private string $safeRequestName = '';
+
+    /** What ends each line that says which execution made it, with the closing brace. Empty until it is needed. */
+    private string $caller = '';
+
+    /** The name that is in it. */
+    private string $callerName = '';
+
+    /** The server as it is recorded. Null until it is needed, and empty when it is not known. */
+    private ?string $server = null;
 
     /** Adds the execution's own record after a fatal error. */
     private ?Closure $ended = null;
@@ -123,12 +145,14 @@ final class Recorder
 
     /**
      * @param  array<string, float>  $rates  The share of executions of each type that are recorded, from 0 to 1. All of them unless given
+     * @param  mixed  $serverName  What the application calls this server. Without a name it is that of the host
      */
     public function __construct(
         private readonly SpoolWriter $spool,
         private readonly FaultLog $faults,
         private readonly Redactor $redactor,
         private readonly array $rates = [],
+        private readonly mixed $serverName = null,
     ) {}
 
     /**
@@ -138,11 +162,14 @@ final class Recorder
      * a third of the time, for something done hundreds of times in a request.
      *
      * @param  array<string, mixed>|string  $fields  The type's own fields, in the order of the format specification, or those encoded
+     * @param  string  $caller  What goes in the place of the closing brace, as a RecordEncoder gets it
      */
-    public static function line(string $type, int $timestamp, string $traceId, string $executionId, array|string $fields): string
+    public static function line(string $type, int $timestamp, string $traceId, string $executionId, array|string $fields, string $caller = ''): string
     {
+        $encoded = is_string($fields) ? $fields : self::encode($fields);
+
         return "{\"v\":1,\"type\":\"{$type}\",\"timestamp\":{$timestamp},\"trace_id\":\"{$traceId}\",\"execution_id\":\"{$executionId}\","
-            .substr(is_string($fields) ? $fields : self::encode($fields), 1)."\n";
+            .($caller === '' ? substr($encoded, 1) : substr($encoded, 1, -1).$caller)."\n";
     }
 
     /**
@@ -328,6 +355,33 @@ final class Recorder
     }
 
     /**
+     * The field that says which server the execution runs on, or nothing when that is not known.
+     *
+     * The name of the host is asked for here, once in a process, and never in the configuration: that may have been
+     * cached on another machine.
+     *
+     * @return array{server?: string}
+     */
+    public function server(): array
+    {
+        if ($this->server === null) {
+            // A fault is no reason to ask again.
+            $this->server = '';
+            $this->attempt(function (): void {
+                $name = is_string($this->serverName) || is_int($this->serverName) ? trim((string) $this->serverName) : '';
+
+                if ($name === '' && function_exists('gethostname')) {
+                    $name = (string) gethostname();
+                }
+
+                $this->server = Text::identifier($name, self::MAX_SERVER_BYTES);
+            });
+        }
+
+        return $this->server === '' ? [] : ['server' => $this->server];
+    }
+
+    /**
      * Read something of the application without recording what that does, such as the query of an accessor.
      *
      * @template T
@@ -362,7 +416,7 @@ final class Recorder
         // This runs for every record, so the usual case takes one comparison.
         if ($this->state !== self::RECORDING) {
             if ($type === 'exception' && $this->isEnding()) {
-                $this->writeLate(self::line($type, $timestamp, $this->currentTraceId(), $this->currentExecutionId(), $fields));
+                $this->writeLate(self::line($type, $timestamp, $this->currentTraceId(), $this->currentExecutionId(), $fields, $this->caller()));
             }
 
             if (! $this->isRunning() || $this->state !== self::RECORDING) {
@@ -370,7 +424,8 @@ final class Recorder
             }
         }
 
-        $line = self::line($type, $timestamp, $this->currentTraceId(), $this->currentExecutionId(), $fields);
+        $caller = isset(self::TYPES_WITH_CALLER[$type]) ? $this->caller() : '';
+        $line = self::line($type, $timestamp, $this->currentTraceId(), $this->currentExecutionId(), $fields, $caller);
         $this->keep($line, strlen($line));
     }
 
@@ -387,7 +442,7 @@ final class Recorder
     {
         if ($this->state !== self::RECORDING) {
             if ($isTakenLate && $this->isEnding()) {
-                $this->writeLate(is_string($record) ? $record : $record[0]->line($record, $this->currentTraceId(), $this->currentExecutionId()));
+                $this->writeLate(is_string($record) ? $record : $record[0]->line($record, $this->currentTraceId(), $this->currentExecutionId(), $this->caller()));
             }
 
             return;
@@ -396,7 +451,7 @@ final class Recorder
         if (is_string($record)) {
             $this->keepLine($record);
         } elseif ($bytes > self::MAX_WAITING_BYTES) {
-            $record = $record[0]->line($record, $this->currentTraceId(), $this->currentExecutionId());
+            $record = $record[0]->line($record, $this->currentTraceId(), $this->currentExecutionId(), $this->caller());
             $bytes = strlen($record);
             $this->keepLine($record);
         } else {
@@ -425,7 +480,7 @@ final class Recorder
     {
         foreach ($this->waiting as $number => $record) {
             if (! is_string($record)) {
-                $this->waiting[$number] = $this->encoded($record);
+                $this->waiting[$number] = $this->encoded($record, $this->caller());
             }
         }
     }
@@ -538,6 +593,8 @@ final class Recorder
         $this->name = '';
         $this->requestName = '';
         $this->safeRequestName = '';
+        $this->caller = '';
+        $this->callerName = '';
         $this->ended = null;
         $this->traceId = '';
         $this->executionId = '';
@@ -568,6 +625,34 @@ final class Recorder
     private function currentExecutionId(): string
     {
         return $this->executionId === '' ? $this->executionId = Uuid::uuid7()->toString() : $this->executionId;
+    }
+
+    /**
+     * What a line ends with to say which execution made it: its type and name, as the log lines have them, and the closing
+     * brace. It is made once for each name, and not for every record.
+     *
+     * If that fails, the lines of this execution end without it. That is no reason to lose them.
+     */
+    private function caller(): string
+    {
+        if ($this->caller === '}') {
+            return '}';
+        }
+
+        try {
+            // A request has no name until its route is known.
+            $name = $this->name();
+
+            if ($this->caller === '' || $name !== $this->callerName) {
+                $this->caller = ','.substr(self::encode(['execution_type' => $this->type, 'execution_name' => $this->safeName($name)]), 1);
+                $this->callerName = $name;
+            }
+        } catch (Throwable $fault) {
+            $this->caller = '}';
+            $this->faults->report($fault);
+        }
+
+        return $this->caller;
     }
 
     /**
@@ -619,10 +704,12 @@ final class Recorder
         $first = (int) array_key_first($this->waiting);
         $last = (int) array_key_last($this->waiting);
         $lines = '';
+        $caller = null;
 
         for ($number = $first; $number <= $last; $number++) {
             $record = $this->waiting[$number] ?? '';
-            $text = is_string($record) ? $record : $this->encoded($record);
+            // Nothing in here changes what the execution is called.
+            $text = is_string($record) ? $record : $this->encoded($record, $caller ??= $this->caller());
 
             // A signal may have come in between, and its handler has then written them all.
             if ($this->writes !== $write) {
@@ -685,10 +772,10 @@ final class Recorder
      *
      * @param  array{0: RecordEncoder, ...}  $record
      */
-    private function encoded(array $record): string
+    private function encoded(array $record, string $caller): string
     {
         try {
-            return $record[0]->line($record, $this->currentTraceId(), $this->currentExecutionId());
+            return $record[0]->line($record, $this->currentTraceId(), $this->currentExecutionId(), $caller);
         } catch (Throwable $fault) {
             $this->faults->report($fault);
 

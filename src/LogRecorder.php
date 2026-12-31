@@ -65,8 +65,9 @@ final readonly class LogRecorder implements RecordEncoder
         }
     }
 
-    public function line(array $record, string $traceId, string $executionId): string
+    public function line(array $record, string $traceId, string $executionId, string $caller): string
     {
+        // The caller is among the fields of a log line, with the name that the execution had then.
         // Without a number of bytes, the message and the context are as the application gave them.
         [, $time, $level, $message, $context, $bytes, $name] = $record;
 

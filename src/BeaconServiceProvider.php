@@ -136,7 +136,7 @@ final class BeaconServiceProvider extends ServiceProvider
             'job' => $this->rate('sample_jobs'),
             'command' => $this->rate('sample_commands'),
             'scheduled_task' => $this->rate('sample_scheduled_tasks'),
-        ]);
+        ], config('laradar-beacon.server_name'));
         $user = $this->userRecorder($recorder, $faults, isIgnored: in_array('user', $ignored, true));
 
         $events = $this->app->make('events');

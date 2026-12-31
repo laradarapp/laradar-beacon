@@ -17,6 +17,7 @@ interface RecordEncoder
      * The record as a line of a chunk, including its newline.
      *
      * @param  array<int, mixed>  $record  As it was given to Recorder::keep(): this encoder, and what it needs
+     * @param  string  $caller  What the line ends with to say which execution made it, for Recorder::line()
      */
-    public function line(array $record, string $traceId, string $executionId): string;
+    public function line(array $record, string $traceId, string $executionId, string $caller): string;
 }

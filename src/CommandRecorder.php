@@ -89,6 +89,7 @@ final class CommandRecorder
                 'duration' => $duration,
                 'name' => $this->name,
                 'outcome' => $outcome,
+                ...$this->recorder->server(),
             ]);
         }
 

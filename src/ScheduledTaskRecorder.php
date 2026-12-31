@@ -240,6 +240,7 @@ final class ScheduledTaskRecorder
                 'name' => $this->name($task),
                 'expression' => Text::identifier($task->expression, self::MAX_EXPRESSION_BYTES),
                 'outcome' => $outcome,
+                ...$this->recorder->server(),
             ]);
         }
 

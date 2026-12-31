@@ -20,6 +20,12 @@ final class Fakes
     /** Called whenever the package asks for the exact time, which every hook does. */
     public static ?Closure $clock = null;
 
+    /** Gives the name of this host. */
+    public static ?Closure $hostName = null;
+
+    /** Called whenever the trace of an exception is about to be read. */
+    public static ?Closure $trace = null;
+
     /** So many nanoseconds more than really passed. */
     public static int $elapsed = 0;
 
@@ -29,5 +35,7 @@ final class Fakes
         self::$time = null;
         self::$listing = null;
         self::$clock = null;
+        self::$hostName = null;
+        self::$trace = null;
     }
 }

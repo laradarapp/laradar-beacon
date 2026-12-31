@@ -127,12 +127,12 @@ final class RequestRecorder
 
         $timestamp = $this->microseconds($startedAt);
 
-        $this->recorder->add('request', $timestamp, RequestRecord::of($request)->fields(
+        $this->recorder->add('request', $timestamp, [...RequestRecord::of($request)->fields(
             // The system clock can be set back while a request runs.
             duration: max(0, $this->microseconds($endedAt) - $timestamp),
             status: $status,
             user: $this->user->id(),
-        ));
+        ), ...$this->recorder->server()]);
         $this->isRecorded = true;
     }
 

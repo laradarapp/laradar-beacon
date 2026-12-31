@@ -41,7 +41,7 @@ final readonly class QueryRecorder implements RecordEncoder
         }
     }
 
-    public function line(array $record, string $traceId, string $executionId): string
+    public function line(array $record, string $traceId, string $executionId, string $caller): string
     {
         [, $endedAt, $milliseconds, $sql, $connection] = $record;
         $duration = max(0, (int) round($milliseconds * 1000));
@@ -50,6 +50,6 @@ final readonly class QueryRecorder implements RecordEncoder
             'duration' => $duration,
             'sql' => Text::identifier($sql, self::MAX_SQL_BYTES),
             'connection' => Text::identifier((string) $connection, self::MAX_CONNECTION_BYTES),
-        ]);
+        ], $caller);
     }
 }

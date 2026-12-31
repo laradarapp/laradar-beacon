@@ -10,6 +10,7 @@ use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification as BaseNotification;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Queue\WorkerOptions;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
@@ -133,7 +134,9 @@ it('records those types when only the others are sampled out', function (string 
 
     expect(array_unique(array_column(records($this->directory), 'execution_id')))->toHaveCount(1)
         ->and(recordsOf($this->directory, 'exception'))->toHaveCount(2)
-        ->and(spoolBytes($this->directory))->not->toContain('sample');
+        // The stack of an exception has the name of this test in it.
+        ->and(json_encode(array_map(fn (array $record): array => Arr::except($record, 'frames'), records($this->directory))))
+        ->not->toContain('sample');
 })->with(['requests', 'jobs', 'commands', 'scheduled_tasks']);
 
 it('does not start anew when reporting a sampled-out job runs another', function (): void {

@@ -17,6 +17,8 @@ use stdClass;
 use Throwable;
 use WeakReference;
 
+use function substr;
+
 /**
  * Records each exception that the application reports.
  */
@@ -24,7 +26,7 @@ final class ExceptionRecorder
 {
     public const int MAX_MESSAGE_BYTES = 8192;
 
-    private const int MAX_CLASS_BYTES = 512;
+    public const int MAX_CLASS_BYTES = 512;
 
     /**
      * What reports an exception that nothing in the application caught.
@@ -114,7 +116,7 @@ final class ExceptionRecorder
             $location = Location::of($exception);
             $user = $this->user->id();
 
-            $this->recorder->add('exception', Recorder::now(), [
+            $fields = Recorder::encode([
                 // Unlike the class name, this has no path in it for an anonymous class.
                 'class' => Text::identifier(get_debug_type($exception), self::MAX_CLASS_BYTES),
                 'message' => Text::message($exception, self::MAX_MESSAGE_BYTES),
@@ -123,6 +125,12 @@ final class ExceptionRecorder
                 'handled' => $this->isHandled(),
                 ...($user === '' ? [] : ['user' => $user]),
             ]);
+            // A fault in it is no reason to lose the exception.
+            $this->recorder->attempt(function () use ($exception, &$fields): void {
+                $fields = substr($fields, 0, -1).',"frames":'.StackFrames::of($exception).'}';
+            });
+
+            $this->recorder->add('exception', Recorder::now(), $fields);
         } catch (Throwable $fault) {
             $this->faults->report($fault);
         }

@@ -30,7 +30,7 @@ it('is enabled by exactly true', function (mixed $value): void {
     expect(Event::hasListeners(RequestHandled::class))->toBeFalse();
 })->with([null, false, 1, '1', 'yes']);
 
-it('has sixteen settings, off by default and in the storage directory', function (): void {
+it('has seventeen settings, off by default and in the storage directory', function (): void {
     expect(require __DIR__.'/../config/laradar-beacon.php')->toBe([
         'enabled' => false,
         'url' => null,
@@ -45,6 +45,7 @@ it('has sixteen settings, off by default and in the storage directory', function
         'sample_jobs' => 1,
         'sample_commands' => 1,
         'sample_scheduled_tasks' => 1,
+        'server_name' => null,
         'redact' => '',
         'user_name_attribute' => 'name',
         'user_username_attribute' => '',
@@ -69,6 +70,7 @@ it('takes what is recorded from the environment', function (string $variable, st
     ['LARADAR_SAMPLE_JOBS', 'sample_jobs'],
     ['LARADAR_SAMPLE_COMMANDS', 'sample_commands'],
     ['LARADAR_SAMPLE_SCHEDULED_TASKS', 'sample_scheduled_tasks'],
+    ['LARADAR_SERVER_NAME', 'server_name'],
     ['LARADAR_REDACT', 'redact'],
     ['LARADAR_USER_NAME_ATTRIBUTE', 'user_name_attribute'],
     ['LARADAR_USER_USERNAME_ATTRIBUTE', 'user_username_attribute'],
@@ -204,7 +206,8 @@ it('falls back when the configuration was cached by an earlier version', functio
     expect(array_column(records($this->directory), 'type'))
         ->toBe(['query', 'outgoing_request', 'cache_event', 'exception', 'log', 'log', 'log', 'request', 'user'])
         ->and(recordsOf($this->directory, 'log')[2]['context'])->toBe(['iban' => 'NL00', 'password' => '[redacted]'])
-        ->and(recordsOf($this->directory, 'user')[0])->toMatchArray(['name' => 'Zoë', 'username' => 'zoe@example.com']);
+        ->and(recordsOf($this->directory, 'user')[0])->toMatchArray(['name' => 'Zoë', 'username' => 'zoe@example.com'])
+        ->and(recordsOf($this->directory, 'request')[0]['server'])->toBe(gethostname());
 });
 
 it('is enabled by LARADAR_ENABLED, or else by a token', function (?string $value, bool $withToken, bool $withoutToken): void {

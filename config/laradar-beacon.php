@@ -58,6 +58,11 @@ return [
     'sample_scheduled_tasks' => env('LARADAR_SAMPLE_SCHEDULED_TASKS', 1),
 
     /*
+     * What this server is called in Laradar. Without a name it is the name of the host.
+     */
+    'server_name' => env('LARADAR_SERVER_NAME'),
+
+    /*
      * More names of secret keys, separated by commas. In the context of a log line, the value of every key
      * whose name contains one of them is replaced. Common names such as password and token always count.
      */

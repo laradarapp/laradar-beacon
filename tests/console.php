@@ -119,6 +119,8 @@ $app->booted(function (): void {
         }
     });
 
+    Artisan::command('orders:pay', fn () => require getenv('PAY_WITH'));
+
     Artisan::command('orders:refuse', fn () => throw new DomainException('Out of stock'));
 
     Artisan::command('orders:exhaust', function (): void {

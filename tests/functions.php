@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Laradar\Beacon;
 
+use Closure;
 use Laradar\Beacon\Tests\Fakes;
 
 function time(): int
@@ -37,6 +38,26 @@ function opendir(string $directory)
     }
 
     return \opendir($directory);
+}
+
+function gethostname(): string|false
+{
+    return Fakes::$hostName instanceof Closure ? (Fakes::$hostName)() : \gethostname();
+}
+
+/**
+ * Only what builds the frames of an exception calls this one.
+ *
+ * @param  array<mixed>  $array
+ * @return array<mixed>
+ */
+function array_slice(array $array, int $offset, int $length): array
+{
+    if (Fakes::$trace !== null) {
+        (Fakes::$trace)();
+    }
+
+    return \array_slice($array, $offset, $length);
 }
 
 /*

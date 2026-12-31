@@ -63,14 +63,14 @@ final readonly class CacheRecorder implements RecordEncoder
         }
     }
 
-    public function line(array $record, string $traceId, string $executionId): string
+    public function line(array $record, string $traceId, string $executionId, string $caller): string
     {
         [, $time, $class, $key] = $record;
 
         return Recorder::line('cache_event', Recorder::microseconds($time), $traceId, $executionId, [
             'event' => self::EVENTS[$class],
             'key' => Text::identifier($key, self::MAX_KEY_BYTES),
-        ]);
+        ], $caller);
     }
 
     private function isSessionId(string $key): bool
