@@ -30,12 +30,12 @@ function fakeWatcher(string $directory, string $script): void
 }
 
 /**
- * Start `laradar:watch` in that application, optionally without the function that replaces the process.
+ * Start `laradar:watch` in that application, optionally in a PHP without some functions.
  *
  * @param  list<string>  $arguments
  * @param  array<string, string|false>  $environment
  */
-function watch(string $base, array $arguments = [], array $environment = [], bool $canReplace = true): InvokedProcess
+function watch(string $base, array $arguments = [], array $environment = [], string $without = ''): InvokedProcess
 {
     return Process::path($base)->timeout(30)->env([
         'APP_ENV' => 'production',
@@ -45,7 +45,7 @@ function watch(string $base, array $arguments = [], array $environment = [], boo
         ...WATCH_SETTINGS,
         ...$environment,
     ])->start([
-        PHP_BINARY, '-d', 'display_errors=0', ...($canReplace ? [] : ['-d', 'disable_functions=pcntl_exec']),
+        PHP_BINARY, '-d', 'display_errors=0', '-d', "disable_functions={$without}",
         "{$base}/artisan", 'laradar:watch', ...$arguments,
     ]);
 }
@@ -64,10 +64,10 @@ function printed(ProcessResult $result): string
     return $result->output().$result->errorOutput();
 }
 
-it('runs the watcher with the settings of the application, and nothing else of it', function (array $arguments, string $received, bool $canReplace): void {
+it('runs the watcher with the settings of the application, and nothing else of it', function (array $arguments, string $received, string $without): void {
     fakeWatcher($this->directory, 'echo "from the watcher"; exit 7');
 
-    $result = watch($this->base, $arguments, canReplace: $canReplace)->wait();
+    $result = watch($this->base, $arguments, without: $without)->wait();
     $environment = parse_ini_file("{$this->directory}/environment", scanner_mode: INI_SCANNER_RAW);
 
     expect($result->exitCode())->toBe(7)
@@ -80,9 +80,9 @@ it('runs the watcher with the settings of the application, and nothing else of i
         ])
         ->and($environment)->not->toHaveKeys(['APP_SECRET', 'APP_ENV']);
 })->with([
-    'in place of PHP' => [[], '', true],
-    'beside PHP' => [[], '', false],
-    'as a check' => [['--check'], 'check', true],
+    'in place of PHP' => [[], '', ''],
+    'beside PHP' => [[], '', 'pcntl_exec'],
+    'as a check' => [['--check'], 'check', ''],
 ]);
 
 it('replaces the process, so that a signal reaches the watcher itself', function (): void {
@@ -100,7 +100,7 @@ it('replaces the process, so that a signal reaches the watcher itself', function
 it('leaves no watcher behind when PHP is stopped', function (int $signal): void {
     fakeWatcher($this->directory, "trap 'echo stopped >\"{$this->directory}/stopped\"; exit 0' TERM; while :; do sleep 0.1; done");
 
-    $process = watch($this->base, canReplace: false);
+    $process = watch($this->base, without: 'pcntl_exec');
     $watcher = (int) awaitFile("{$this->directory}/pid");
 
     expect($watcher)->not->toBe($process->id())
@@ -156,17 +156,73 @@ it('uses the cached configuration', function (): void {
         ->toMatchArray(['LARADAR_URL' => 'https://laradar.example', 'LARADAR_TOKEN' => 'ldr_marker']);
 });
 
-it('is not recorded while it runs, although commands are', function (bool $canReplace): void {
+// Beside PHP, because a process that is replaced never gets to write a record, whatever the package decides.
+it('is not recorded, although commands are', function (): void {
     fakeWatcher($this->directory, '');
 
-    watch($this->base, environment: ['LARADAR_ENABLED' => 'true'], canReplace: $canReplace)->wait()->throw();
+    watch($this->base, without: 'pcntl_exec')->wait()->throw();
 
-    expect("{$this->directory}/spool")->not->toBeDirectory();
+    expect(records($this->directory))->toBe([]);
 
     console($this->base, ['orders:export'])->run()->throw();
 
     expect(array_column(recordsOf($this->directory, 'command'), 'name'))->toBe(['orders:export']);
-})->with([true, false]);
+});
+
+it('creates the spool before the watcher looks for it', function (array $arguments): void {
+    fakeWatcher($this->directory, 'ls -A "$LARADAR_SPOOL"');
+
+    $result = watch($this->base, $arguments)->wait()->throw();
+    $spool = "{$this->base}/storage/laradar";
+
+    expect(explode("\n", trim(printed($result))))->toBe(['.gitignore', 'ready', 'tmp']);
+
+    foreach (['', '/ready', '/tmp'] as $directory) {
+        expect(fileperms($spool.$directory) & 0o777)->toBe(0o775);
+    }
+})->with(['the worker' => [[]], 'a check' => [['--check']]]);
+
+it('says so when it cannot create the spool', function (): void {
+    fakeWatcher($this->directory, '');
+    file_put_contents("{$this->base}/storage/laradar", '');
+
+    $result = watch($this->base)->wait();
+
+    expect($result->exitCode())->toBe(1)
+        ->and(printed($result))->toBe("Could not create laradar in {$this->base}/storage.\n")
+        ->and("{$this->directory}/pid")->not->toBeFile();
+});
+
+it('says that recording is off, and runs all the same', function (array $arguments, array $environment, ?string $configuration): void {
+    fakeWatcher($this->directory, 'exit 7');
+
+    if ($configuration !== null) {
+        mkdir("{$this->base}/config");
+        file_put_contents("{$this->base}/config/laradar-beacon.php", "<?php return ['enabled' => {$configuration}];");
+    }
+
+    $result = watch($this->base, $arguments, $environment)->wait();
+
+    expect($result->exitCode())->toBe(7)
+        ->and(printed($result))->toStartWith('Recording is off in the configuration')->toContain('set LARADAR_ENABLED=true')
+        ->and(substr_count(printed($result), "\n"))->toBe(1);
+})->with(['the worker' => [[]], 'a check' => [['--check']]])->with([
+    'turned off' => [['LARADAR_ENABLED' => 'false'], null],
+    'an older copy of the configuration file' => [[], "env('LARADAR_ENABLED', false)"],
+]);
+
+it('says when PHP may not start a program', function (array $arguments, string $without): void {
+    fakeWatcher($this->directory, '');
+
+    $result = watch($this->base, $arguments, without: $without)->wait();
+
+    expect($result->exitCode())->toBe(1)
+        ->and(printed($result))->toContain('the function proc_open is disabled')
+        ->and("{$this->directory}/pid")->not->toBeFile();
+})->with([
+    'the worker' => [[], 'pcntl_exec,proc_open'],
+    'a check' => [['--check'], 'proc_open'],
+]);
 
 it('records with a token alone, unless it is turned off', function (array $environment, int $commands): void {
     console($this->base, ['orders:export'], ['LARADAR_ENABLED' => false, ...$environment])->run()->throw();
@@ -176,6 +232,7 @@ it('records with a token alone, unless it is turned off', function (array $envir
     'nothing set' => [[], 0],
     'a token' => [['LARADAR_TOKEN' => 'ldr_marker'], 1],
     'an empty token' => [['LARADAR_TOKEN' => ''], 0],
+    'a token, and an empty line' => [['LARADAR_TOKEN' => 'ldr_marker', 'LARADAR_ENABLED' => ''], 1],
     'a token, but turned off' => [['LARADAR_TOKEN' => 'ldr_marker', 'LARADAR_ENABLED' => 'false'], 0],
     'turned on without a token' => [['LARADAR_ENABLED' => 'true'], 1],
 ]);

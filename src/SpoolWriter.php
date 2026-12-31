@@ -60,6 +60,21 @@ final readonly class SpoolWriter
     }
 
     /**
+     * Create whatever is missing of the spool.
+     */
+    public function prepare(): void
+    {
+        $this->ensureDirectory($this->path);
+
+        if (! is_file("{$this->path}/.gitignore")) {
+            @file_put_contents("{$this->path}/.gitignore", "*\n");
+        }
+
+        $this->ensureDirectory("{$this->path}/tmp");
+        $this->ensureDirectory("{$this->path}/ready");
+    }
+
+    /**
      * Free space that cannot be read does not stop recording. The other two limits still apply then.
      */
     private function refuseWhenFull(): void
@@ -80,18 +95,6 @@ final readonly class SpoolWriter
         if ($limit !== null) {
             throw new RuntimeException("Recording stopped: {$this->path} has reached its limit of {$limit}.");
         }
-    }
-
-    private function prepare(): void
-    {
-        $this->ensureDirectory($this->path);
-
-        if (! is_file("{$this->path}/.gitignore")) {
-            @file_put_contents("{$this->path}/.gitignore", "*\n");
-        }
-
-        $this->ensureDirectory("{$this->path}/tmp");
-        $this->ensureDirectory("{$this->path}/ready");
     }
 
     private function ensureDirectory(string $path): void

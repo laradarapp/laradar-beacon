@@ -50,10 +50,21 @@ final class WatchCommand extends Command
             ];
 
             $path = $binary->path(config('laradar-beacon.watcher_binary'));
+
+            // The watcher only waits for the spool. Before the first record there is none yet.
+            (new SpoolWriter($environment['LARADAR_SPOOL'], new SpoolUsage(
+                $environment['LARADAR_SPOOL'],
+                SpoolUsage::DEFAULT_MAX_FILES,
+                SpoolUsage::DEFAULT_MAX_BYTES,
+            )))->prepare();
         } catch (RuntimeException $problem) {
             $this->error($problem->getMessage());
 
             return self::FAILURE;
+        }
+
+        if (config('laradar-beacon.enabled') !== true) {
+            $this->warn('Recording is off in the configuration, so nothing new will be sent. To turn it on, set LARADAR_ENABLED=true in .env, and if the configuration is cached, run "php artisan optimize" again.');
         }
 
         if ($this->option('check')) {
@@ -91,6 +102,13 @@ final class WatchCommand extends Command
      */
     private function supervise(array $command, array $environment): int
     {
+        // A host may disable the function, which removes it.
+        if (! function_exists('proc_open')) {
+            $this->error('PHP may not start a program here: the function proc_open is disabled. Allow it for the command line, or run laradar-watcher as a service of its own.');
+
+            return self::FAILURE;
+        }
+
         $process = @proc_open(['/bin/sh', '-c', self::SUPERVISE, 'laradar:watch', ...$command], [3 => ['pipe', 'r']], $pipes, null, $environment);
 
         if (! is_resource($process)) {

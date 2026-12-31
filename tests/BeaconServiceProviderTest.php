@@ -207,15 +207,29 @@ it('falls back when the configuration was cached by an earlier version', functio
         ->and(recordsOf($this->directory, 'user')[0])->toMatchArray(['name' => 'Zoë', 'username' => 'zoe@example.com']);
 });
 
-it('is enabled by LARADAR_ENABLED=true', function (): void {
-    putenv('LARADAR_ENABLED=true');
+it('is enabled by LARADAR_ENABLED, or else by a token', function (?string $value, bool $withToken, bool $withoutToken): void {
+    putenv($value === null ? 'LARADAR_ENABLED' : "LARADAR_ENABLED={$value}");
 
     try {
-        expect((require __DIR__.'/../config/laradar-beacon.php')['enabled'])->toBeTrue();
+        foreach (['LARADAR_TOKEN=ldr_marker' => $withToken, 'LARADAR_TOKEN=' => $withoutToken, 'LARADAR_TOKEN' => $withoutToken] as $token => $isEnabled) {
+            putenv($token);
+
+            expect((require __DIR__.'/../config/laradar-beacon.php')['enabled'])->toBe($isEnabled);
+        }
     } finally {
         putenv('LARADAR_ENABLED');
+        putenv('LARADAR_TOKEN');
     }
-});
+})->with([
+    'not set' => [null, true, false],
+    'empty' => ['', true, false],
+    'null' => ['null', true, false],
+    'true' => ['true', true, true],
+    '1' => ['1', true, true],
+    'false' => ['false', false, false],
+    '0' => ['0', false, false],
+    'a mistake' => ['yes', false, false],
+]);
 
 it('never records the token, even when the application logs its configuration', function (): void {
     $this->restartBeacon(['token' => 'ldr_marker']);

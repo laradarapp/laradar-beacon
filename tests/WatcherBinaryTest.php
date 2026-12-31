@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Process;
 use Laradar\Beacon\WatcherBinary;
 use Laradar\Beacon\WatcherRelease;
 
@@ -58,6 +59,47 @@ it('keeps nothing of a download that failed', function (Closure $answer, string 
     'not found' => [fn () => Http::response('the program', 404), 'the answer was 404.'],
     'no connection' => [fn () => Http::failedConnection('Could not resolve host'), 'Could not resolve host'],
 ]);
+
+it('keeps nothing of a download that breaks off', function (string $status): void {
+    // A real server, because a faked answer is always whole.
+    $server = Process::start([PHP_BINARY, '-r', <<<'CODE'
+        $server = stream_socket_server('tcp://127.0.0.1:0');
+        echo stream_socket_get_name($server, false), "\n";
+        $client = stream_socket_accept($server, 20);
+        while (trim((string) fgets($client)) !== '');
+        fwrite($client, "HTTP/1.1 {$argv[1]}\r\nContent-Length: 1000\r\n\r\nthe pro");
+        CODE, $status]);
+    for ($waited = 0; $waited < 100 && ! str_contains($server->output(), "\n"); $waited++) {
+        usleep(50_000);
+    }
+    $binary = new WatcherBinary(new WatcherRelease('1.2.3', 'http://'.trim($server->output()), [$this->name => hash('sha256', 'the program')]));
+
+    expect(fn () => $binary->path(null))->toThrow(RuntimeException::class, 'Could not download')
+        ->and(scandir(dirname($this->path)))->toBe(['.', '..']);
+})->with(['200 OK', '500 Internal Server Error']);
+
+it('removes what a stopped download left, and nothing else', function (): void {
+    Http::fake(['*' => Http::response('the program')]);
+    $directory = dirname($this->path);
+    mkdir($directory, recursive: true);
+    $stale = "{$directory}/01a2c150-1c40-7a52-8f03-6b1e94d7c2a8.tmp";
+    $running = "{$directory}/01a2c150-1c40-7a52-8f03-6b1e94d7c2a9.tmp";
+
+    foreach ([$stale, $running, "{$directory}/notes.tmp", "{$directory}/notes"] as $file) {
+        file_put_contents($file, 'the pro');
+        touch($file, time() - ($file === $running ? 60 : 600));
+    }
+
+    $this->binary->path(null);
+
+    expect(array_values(array_diff(scandir($directory), ['.', '..'])))->toBe([basename($running), $this->name, 'notes', 'notes.tmp']);
+
+    // Also once the program is there.
+    touch($running, time() - 600);
+    $this->binary->path(null);
+
+    expect($running)->not->toBeFile();
+});
 
 it('downloads nothing before there is a release', function (WatcherRelease $release): void {
     Http::fake();

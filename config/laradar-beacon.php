@@ -2,14 +2,16 @@
 
 declare(strict_types=1);
 
+use Laradar\Beacon\BeaconServiceProvider;
 use Laradar\Beacon\SpoolUsage;
 
 return [
 
     /*
-     * Nothing is recorded or written unless this is true. Without LARADAR_ENABLED, it is once there is a token.
+     * Nothing is recorded or written unless this is true. While LARADAR_ENABLED is not set or empty, it is once there
+     * is a token. Anything but true, 1, false and 0 is a mistake, which counts as false.
      */
-    'enabled' => env('LARADAR_ENABLED', (string) env('LARADAR_TOKEN') !== ''),
+    'enabled' => BeaconServiceProvider::isEnabled(env('LARADAR_ENABLED'), env('LARADAR_TOKEN')),
 
     /*
      * The address of the Laradar server and the token of the environment, for `php artisan laradar:watch` alone.

@@ -34,17 +34,16 @@ The package is not released yet, so the command below does not find it.
 **If you cache the configuration,** run `php artisan optimize` (or `config:cache`) between the second and the third step. Restart what already
 runs, so that it records too: queue workers with `php artisan queue:restart`, and Horizon or Octane if you use them.
 
-The worker prints nothing while all is well. The first time, it downloads the program [laradar-watcher](#the-program-behind-the-worker).
+The worker creates the spool and prints nothing while all is well. The first time, it downloads the program [laradar-watcher](#the-program-behind-the-worker).
 
 ### Check it
-
-Open a page of the application once, which creates the spool. Then:
 
 ```bash
 php artisan laradar:watch --check
 ```
 
-It tests the address, the token and the spool, and may run beside the worker. Every line has to begin with `ok:`. It ends with status 0 only then.
+It tests the address, the token and the spool, and may run beside the worker. Every line has to begin with `ok:`. If one
+begins with `failed:`, it ends with another status than 0. Both the check and the worker also say so when recording is off.
 
 ### Keep it running
 
@@ -57,6 +56,7 @@ command=php /srv/shop/artisan laradar:watch
 user=www-data
 autostart=true
 autorestart=true
+startretries=1000000
 redirect_stderr=true
 stdout_logfile=/var/log/supervisor/laradar.log
 ```
@@ -64,6 +64,9 @@ stdout_logfile=/var/log/supervisor/laradar.log
 ```bash
 sudo supervisorctl update
 ```
+
+With its default of `startretries=3`, Supervisor gives up for good when the worker cannot start for a few seconds, such as when a download fails after an
+update, and the spool fills. With this value it goes on trying, less and less often.
 
 With Compose, as one more service with the image, user and environment of the application:
 
@@ -79,6 +82,7 @@ services:
     user: www-data         # the user that handles the requests in app
     command: php artisan laradar:watch
     init: true
+    stop_signal: SIGTERM   # images of web servers often set another one
     env_file: .env
     volumes:
       - laradar-spool:/var/www/html/storage/laradar
@@ -90,7 +94,12 @@ volumes:
 
 - **Queue workers and the scheduler need the volume as well,** if they run in containers of their own.
 - A new volume takes the owner of the directory that it covers. Create that directory in the image, with the application's user as owner.
+- **Install the PHP extension `pcntl` in the image** if it can be done. The worker then becomes laradar-watcher itself, which delivers what is left when
+  the container stops. Without `pcntl`, PHP ends first and the container with it. What was not sent stays in the volume until the next start.
 - Each new container downloads laradar-watcher again, unless the image holds it. See [below](#the-program-behind-the-worker).
+
+**Never run the worker as root.** If its user is not the one that can write to `storage`, set `LARADAR_WATCHER_BINARY` to a program outside `storage`, and
+[prepare the spool](#permissions).
 
 **Run one worker for each spool.** A second one says that another laradar-watcher already uses it, and ends. If several servers run the same
 application, each has a spool and a worker of its own, with the same token.
@@ -120,6 +129,8 @@ The package writes to `storage/laradar`. It creates the directory, with a `.giti
   `storage/laradar` and share it between the application, its queue workers and `laradar:watch`. Whatever was not yet sent is lost with a container that has none.
 - To use another directory, copy `config/laradar-beacon.php` from the package into the `config` directory of your application and change
   `spool` there. That copy is the *published configuration file* mentioned below.
+- **A copy made from an older version** may still say `'enabled' => env('LARADAR_ENABLED', false)`. Recording then stays off although there is a token. Copy the
+  line for `enabled` from the package again, with its `use` line at the top of the file, or set `LARADAR_ENABLED=true`.
 
 ### Permissions
 
@@ -165,11 +176,11 @@ Recording also pauses while the disk has less than 1 GB free. That figure is not
 
 ## Settings for what is recorded
 
-Recording is on when `LARADAR_TOKEN` is set.
+Recording is on when `LARADAR_TOKEN` is set, unless `LARADAR_ENABLED` says otherwise.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `LARADAR_ENABLED` | | `false` turns recording off although there is a token. `true` turns it on without one |
+| `LARADAR_ENABLED` | | `false` or `0` turns recording off although there is a token. `true` or `1` turns it on without one. Empty counts as not set, and anything else as `false` |
 | `LARADAR_LOG_LEVEL` | `debug` | The lowest level of log lines that are recorded |
 | `LARADAR_IGNORE` | | Record types that are never recorded, separated by commas, or an array in the published configuration file: `request`, `query`, `outgoing_request`, `exception`, `cache_event`, `log`, `user`, `queued_job`, `job_attempt`, `command`, `scheduled_task`, `mail`, `notification` |
 | `LARADAR_SAMPLE_REQUESTS` | `1` | The share of requests that are recorded, from `0` to `1` |

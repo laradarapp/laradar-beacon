@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Laradar\Beacon;
 
-use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\HttpClientException;
 use Illuminate\Support\Facades\Http;
 use Ramsey\Uuid\Uuid;
 use RuntimeException;
@@ -58,6 +58,7 @@ final readonly class WatcherBinary
         }
 
         $path = storage_path("app/laradar-watcher/{$this->release->version}/{$name}");
+        $this->removeLeftovers(dirname($path));
 
         if (! $this->matches($path, $checksum) || ! is_executable($path)) {
             $this->download("{$this->release->address}/{$name}", $path, $checksum);
@@ -86,6 +87,7 @@ final readonly class WatcherBinary
             throw new RuntimeException("Could not create {$directory}.");
         }
 
+        // Its form is what removeLeftovers() looks for.
         $temporary = "{$directory}/".Uuid::uuid7()->toString().'.tmp';
 
         try {
@@ -102,10 +104,23 @@ final readonly class WatcherBinary
             if (! @chmod($temporary, 0o755) || ! @rename($temporary, $path)) {
                 throw new RuntimeException("Could not write {$path}.");
             }
-        } catch (ConnectionException $exception) {
+        } catch (HttpClientException $exception) {
             throw new RuntimeException("Could not download {$url}: {$exception->getMessage()}");
         } finally {
             @unlink($temporary);
+        }
+    }
+
+    /**
+     * Delete what a download left that was stopped before it could tidy up. One that still runs is younger than the
+     * time it may take, and belongs to another process.
+     */
+    private function removeLeftovers(string $directory): void
+    {
+        foreach (glob("{$directory}/*.tmp") ?: [] as $file) {
+            if (Uuid::isValid(basename($file, '.tmp')) && time() - (int) @filemtime($file) > self::DOWNLOAD_SECONDS) {
+                @unlink($file);
+            }
         }
     }
 

@@ -56,6 +56,18 @@ final class BeaconServiceProvider extends ServiceProvider
      */
     private const int RESERVED_BYTES = 512 * 1024;
 
+    /**
+     * Whether to record, from what the environment says of LARADAR_ENABLED and LARADAR_TOKEN.
+     */
+    public static function isEnabled(mixed $enabled, mixed $token): bool
+    {
+        return match ($enabled) {
+            null, '' => $token !== null && $token !== '',
+            true, '1' => true,
+            default => false,
+        };
+    }
+
     public function register(): void
     {
         $this->mergeConfigFrom(__DIR__.'/../config/laradar-beacon.php', 'laradar-beacon');
