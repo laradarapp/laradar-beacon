@@ -1,7 +1,7 @@
 # laradar-beacon
 
-Records what a Laravel application does and writes it to a local spool for Laradar. It never opens a network connection:
-[laradar-watcher](#the-watcher-and-the-server) ships the files to your Laradar server.
+Records what a Laravel application does, and sends it to your Laradar server. Recording only writes files to a local directory, the
+*spool*, and never opens a network connection. One command, `php artisan laradar:watch`, runs beside the application and sends them.
 
 It needs Laravel 13 and PHP 8.3 or later, 64-bit, on a host with a persistent disk. Laravel 12 and platforms such as Vapor are not supported.
 
@@ -12,33 +12,103 @@ It needs Laravel 13 and PHP 8.3 or later, 64-bit, on a host with a persistent di
 <!-- ADDRESS-TO-FILL-IN: remove this comment and the next line when the package is on Packagist. -->
 The package is not released yet, so the command below does not find it.
 
-1. Add the package. Laravel discovers it by itself, and nothing is recorded yet.
+1. Add the package. Laravel discovers it by itself.
 
    ```bash
    composer require laradarapp/laradar-beacon
    ```
 
-2. [Prepare the spool](#the-spool), so that every user who needs it can write there.
-3. Switch recording on in `.env`:
+2. Add two lines to `.env`. The settings page of the environment in Laradar shows both. Recording is on once there is a token.
 
    ```ini
-   LARADAR_ENABLED=true
+   LARADAR_URL=https://laradar.example.com
+   LARADAR_TOKEN=the-token-of-the-environment
    ```
 
-4. If you cache the configuration, run `php artisan optimize` (or `config:cache`) again. Then restart what keeps running: queue
-   workers with `php artisan queue:restart`, and Horizon or Octane if you use them.
-5. Open a page of the application. A file appears in `storage/laradar/ready`, and the watcher can take it from there.
+3. Run the worker, as the user that the application runs as:
+
+   ```bash
+   php artisan laradar:watch
+   ```
+
+**If you cache the configuration,** run `php artisan optimize` (or `config:cache`) between the second and the third step. Restart what already
+runs, so that it records too: queue workers with `php artisan queue:restart`, and Horizon or Octane if you use them.
+
+The worker prints nothing while all is well. The first time, it downloads the program [laradar-watcher](#the-program-behind-the-worker).
+
+### Check it
+
+Open a page of the application once, which creates the spool. Then:
+
+```bash
+php artisan laradar:watch --check
+```
+
+It tests the address, the token and the spool, and may run beside the worker. Every line has to begin with `ok:`. It ends with status 0 only then.
+
+### Keep it running
+
+`laradar:watch` runs until it is stopped, as `queue:work` does. Let something start it again, on every host that runs the application. With
+Supervisor, in `/etc/supervisor/conf.d/laradar.conf`:
+
+```ini
+[program:laradar]
+command=php /srv/shop/artisan laradar:watch
+user=www-data
+autostart=true
+autorestart=true
+redirect_stderr=true
+stdout_logfile=/var/log/supervisor/laradar.log
+```
+
+```bash
+sudo supervisorctl update
+```
+
+With Compose, as one more service with the image, user and environment of the application:
+
+```yaml
+services:
+  app:
+    # as before, and:
+    volumes:
+      - laradar-spool:/var/www/html/storage/laradar
+
+  laradar:
+    image: your-app        # the same as that of app
+    user: www-data         # the user that handles the requests in app
+    command: php artisan laradar:watch
+    init: true
+    env_file: .env
+    volumes:
+      - laradar-spool:/var/www/html/storage/laradar
+    restart: unless-stopped
+
+volumes:
+  laradar-spool:
+```
+
+- **Queue workers and the scheduler need the volume as well,** if they run in containers of their own.
+- A new volume takes the owner of the directory that it covers. Create that directory in the image, with the application's user as owner.
+- Each new container downloads laradar-watcher again, unless the image holds it. See [below](#the-program-behind-the-worker).
+
+**Run one worker for each spool.** A second one says that another laradar-watcher already uses it, and ends. If several servers run the same
+application, each has a spool and a worker of its own, with the same token.
 
 ### After every update
 
 ```bash
 composer update laradarapp/laradar-beacon
-php artisan optimize          # or config:cache, if you cache the configuration
-php artisan queue:restart     # and Horizon or Octane, if you use them
+php artisan optimize               # or config:cache, if you cache the configuration
+php artisan queue:restart          # and Horizon or Octane, if you use them
+sudo supervisorctl restart laradar # or however you run laradar:watch
 ```
 
 **Do not leave out the second line.** A configuration that was cached before the update lacks the settings that the update brought.
 Until it is cached again, the package uses their defaults and passes over what `.env` says about them.
+
+**Restart `laradar:watch` after a changed `.env` and after every deploy too.** It reads its settings once, when it starts. A cached
+configuration has to be cached again before that. Whatever is not yet sent stays in the spool in the meantime.
 
 ## The spool
 
@@ -47,14 +117,16 @@ The package writes to `storage/laradar`. It creates the directory, with a `.giti
 - **Keep it on a healthy local disk, never on a network disk.** The package writes a file for every recorded request, and that write
   has no timeout. A spool disk that hangs can tie up every PHP worker and stop the whole site. `LARADAR_ENABLED=false` turns recording off.
 - **It must survive a deploy.** Usually it does, because releases share `storage`. In containers, mount a persistent volume at
-  `storage/laradar` and share it between the application, its queue workers and the watcher. Whatever was not yet sent is lost with a container that has none.
+  `storage/laradar` and share it between the application, its queue workers and `laradar:watch`. Whatever was not yet sent is lost with a container that has none.
 - To use another directory, copy `config/laradar-beacon.php` from the package into the `config` directory of your application and change
   `spool` there. That copy is the *published configuration file* mentioned below.
 
 ### Permissions
 
-The user of the web server, the user of the queue workers and the user of the watcher all write to the spool. If they are not the same user,
-give them a common group and create the directory before you switch recording on. On Debian and Ubuntu the group of the web server is `www-data`, which
+**If the web server, the queue workers, the scheduler and `laradar:watch` all run as one user, there is nothing to do here.** This section is for
+[laradar-watcher as a service of its own](#as-a-service-of-its-own), which has its own user, and for applications that use several users anyway.
+
+All of these users write to the spool. Give them a common group and create the directory before you switch recording on. On Debian and Ubuntu the group of the web server is `www-data`, which
 the service of the watcher uses as well. In the directory of the application, with `deploy` as the user of the queue workers and the scheduler:
 
 ```bash
@@ -62,21 +134,21 @@ sudo usermod --append --groups www-data deploy
 sudo install --directory --group=www-data --mode=2775 storage/laradar
 ```
 
-**Once the watcher is installed,** which creates its user, add that one too:
+**For laradar-watcher as a service of its own,** once it is installed, which creates its user, add that one too:
 
 ```bash
 sudo usermod --append --groups www-data laradar-watcher
 ```
 
-- Restart PHP, the queue workers and the watcher afterwards: a process learns its groups when it starts. **If you are logged in as `deploy` yourself, log out and in
+- Restart PHP, the queue workers and `laradar:watch` or the watcher afterwards: a process learns its groups when it starts. **If you are logged in as `deploy` yourself, log out and in
   again** before the next `php artisan`. Otherwise that command cannot write to the spool, and says so in the application's log.
 - The `2` in `2775` makes everything inside belong to the same group. The package sets the modes of what it creates itself, whatever the umask.
 - All of these users must also be able to enter the directories above `storage/laradar`.
-- `laradar-watcher check` tells you whether the watcher can use the spool, once the application has written to it.
+- `php artisan laradar:watch --check`, typed as the user of the worker, tells you whether it can use the spool, once the application has written to it.
 
 ### Limits
 
-Only the watcher takes files away. While it does not run, the spool grows until it reaches a limit:
+Only `laradar:watch` takes files away. While it does not run, the spool grows until it reaches a limit:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -93,10 +165,11 @@ Recording also pauses while the disk has less than 1 GB free. That figure is not
 
 ## Settings for what is recorded
 
-Nothing is recorded unless `LARADAR_ENABLED=true`.
+Recording is on when `LARADAR_TOKEN` is set.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
+| `LARADAR_ENABLED` | | `false` turns recording off although there is a token. `true` turns it on without one |
 | `LARADAR_LOG_LEVEL` | `debug` | The lowest level of log lines that are recorded |
 | `LARADAR_IGNORE` | | Record types that are never recorded, separated by commas, or an array in the published configuration file: `request`, `query`, `outgoing_request`, `exception`, `cache_event`, `log`, `user`, `queued_job`, `job_attempt`, `command`, `scheduled_task`, `mail`, `notification` |
 | `LARADAR_SAMPLE_REQUESTS` | `1` | The share of requests that are recorded, from `0` to `1` |
@@ -132,16 +205,51 @@ Nothing is recorded unless `LARADAR_ENABLED=true`.
 What your code itself writes into an exception's message, a log line, the SQL of a query or a cache key is recorded with it. Of the signed-in user, the id, the name and
 the username or email address are recorded, unless `LARADAR_IGNORE` contains `user`; the id stays on requests and exceptions even then.
 
-## The watcher and the server
+## The program behind the worker
 
-<!-- ADDRESS-TO-FILL-IN: link laradar-watcher and the guide of Laradar below. -->
-- **laradar-watcher** runs beside the application and sends what is in the spool. Its README explains how to install it. It takes
-  `LARADAR_URL`, `LARADAR_TOKEN` and `LARADAR_SPOOL`, the full path of `storage/laradar`. The package itself needs none of the three.
-- **Laradar**, the server, stores and shows the events. Its guide covers the whole installation, and the page of an environment has its token.
+`php artisan laradar:watch` starts laradar-watcher, a small program without dependencies, and gives it `LARADAR_URL`, `LARADAR_TOKEN` and the
+directory of the spool. The token is never printed, logged or put on a command line.
+
+- There is one for Linux (x86_64 and arm64) and for macOS (arm64). It is downloaded once for each version, to `storage/app/laradar-watcher`, and
+  is run only if its SHA-256 checksum is the one that this package holds. The user of the worker must be able to write there.
+- **To use a program that you installed yourself,** set `LARADAR_WATCHER_BINARY` to its full path. Nothing is downloaded then. That is the way for a
+  host without access to the internet, for a `storage` from which nothing may be run, and for an image that should hold everything.
+
+  <!-- ADDRESS-TO-FILL-IN: remove this comment and the next line when the checksums are in src/WatcherRelease.php. -->
+  It is the only way for now, because no program is released yet.
+- What its messages mean stands in the README of laradar-watcher.
+- The worker is not recorded as a command.
+
+### As a service of its own
+
+laradar-watcher can also run without `laradar:watch`, as a service of the system with its own user or in its own small container. Its README explains
+how. Then set `LARADAR_ENABLED=true` in the application, which needs neither the address nor the token, and [prepare the spool](#permissions).
+
+<!-- ADDRESS-TO-FILL-IN: link laradar-watcher above, and the guide of Laradar below. -->
+
+## The server
+
+Laradar, the server, stores and shows the events. Its guide covers the whole installation.
 
 ## Releasing
 
-Nothing here is automatic. On the commit to be released, in this order:
+Nothing here is automatic. **laradar-watcher is released first,** because this package holds its checksums. Then fill in
+`src/WatcherRelease.php`: the version of laradar-watcher, the address of the directory that holds its binaries, and the checksum of each from its
+`SHA256SUMS`:
+
+```php
+public string $version = '0.1.0',
+public string $address = 'https://…',
+public array $checksums = [
+    'laradar-watcher-linux-arm64' => '…',
+    'laradar-watcher-linux-x86_64' => '…',
+    'laradar-watcher-macos-arm64' => '…',
+],
+```
+
+On each of these systems, `php artisan laradar:watch --check` without `LARADAR_WATCHER_BINARY` has to download the program and run it.
+
+On the commit to be released, in this order:
 
 1. `composer pre-commit` with PHP 8.3, and again with PHP 8.4.
 2. `composer benchmark` with both. The figures go into [tests/benchmark.md](tests/benchmark.md).

@@ -7,9 +7,20 @@ use Laradar\Beacon\SpoolUsage;
 return [
 
     /*
-     * Nothing is recorded or written unless this is true.
+     * Nothing is recorded or written unless this is true. Without LARADAR_ENABLED, it is once there is a token.
      */
-    'enabled' => env('LARADAR_ENABLED', false),
+    'enabled' => env('LARADAR_ENABLED', (string) env('LARADAR_TOKEN') !== ''),
+
+    /*
+     * The address of the Laradar server and the token of the environment, for `php artisan laradar:watch` alone.
+     */
+    'url' => env('LARADAR_URL'),
+    'token' => env('LARADAR_TOKEN'),
+
+    /*
+     * The full path of a laradar-watcher that you installed yourself. Without it, the command downloads one.
+     */
+    'watcher_binary' => env('LARADAR_WATCHER_BINARY'),
 
     /*
      * The directory that laradar-watcher reads.

@@ -30,9 +30,12 @@ it('is enabled by exactly true', function (mixed $value): void {
     expect(Event::hasListeners(RequestHandled::class))->toBeFalse();
 })->with([null, false, 1, '1', 'yes']);
 
-it('has thirteen settings, off by default and in the storage directory', function (): void {
+it('has sixteen settings, off by default and in the storage directory', function (): void {
     expect(require __DIR__.'/../config/laradar-beacon.php')->toBe([
         'enabled' => false,
+        'url' => null,
+        'token' => null,
+        'watcher_binary' => null,
         'spool' => storage_path('laradar'),
         'max_files' => 250_000,
         'max_bytes' => 5_368_709_120,
@@ -57,6 +60,9 @@ it('takes what is recorded from the environment', function (string $variable, st
         putenv($variable);
     }
 })->with([
+    ['LARADAR_URL', 'url'],
+    ['LARADAR_TOKEN', 'token'],
+    ['LARADAR_WATCHER_BINARY', 'watcher_binary'],
     ['LARADAR_LOG_LEVEL', 'log_level'],
     ['LARADAR_IGNORE', 'ignore'],
     ['LARADAR_SAMPLE_REQUESTS', 'sample_requests'],
@@ -209,6 +215,16 @@ it('is enabled by LARADAR_ENABLED=true', function (): void {
     } finally {
         putenv('LARADAR_ENABLED');
     }
+});
+
+it('never records the token, even when the application logs its configuration', function (): void {
+    $this->restartBeacon(['token' => 'ldr_marker']);
+    Route::get('/hello', fn () => Log::info('Settings', ['all' => config('laradar-beacon')]) ?? 'hello');
+
+    $this->get('/hello')->assertOk();
+
+    expect(recordsOf($this->directory, 'log')[0]['context']['all']['token'])->toBe('[redacted]')
+        ->and(spoolBytes($this->directory))->not->toContain('ldr_marker');
 });
 
 it('reads the environment only in its config file', function (): void {

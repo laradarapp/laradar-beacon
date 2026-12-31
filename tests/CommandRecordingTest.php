@@ -140,7 +140,7 @@ it('does not record commands that only run other work', function (string $name):
         ->and("{$this->directory}/spool")->not->toBeDirectory();
 })->with([
     'queue:work', 'queue:listen', 'schedule:run', 'schedule:work', 'schedule:finish',
-    'horizon', 'horizon:work', 'horizon:supervisor',
+    'horizon', 'horizon:work', 'horizon:supervisor', 'laradar:watch',
 ]);
 
 it('still records everything else when commands are ignored', function (): void {

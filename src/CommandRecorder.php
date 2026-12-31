@@ -19,12 +19,14 @@ use function intdiv;
 final class CommandRecorder
 {
     /**
-     * These only run other work, which is recorded by itself. Much of it is never over.
+     * These only run other work, which is recorded by itself. Much of it is never over. The last one becomes the program
+     * laradar-watcher, whose end the package never sees.
      */
     private const array RUNNERS = [
         'queue:work', 'queue:listen',
         'schedule:run', 'schedule:work', 'schedule:finish',
         'horizon', 'horizon:work', 'horizon:supervisor',
+        'laradar:watch',
     ];
 
     /** @var WeakReference<InputInterface>|null What tells the current command from those it calls */
