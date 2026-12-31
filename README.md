@@ -28,6 +28,9 @@ It needs Laravel 13 and PHP 8.3 or later, 64-bit, on a host with a persistent di
    php artisan laradar:watch
    ```
 
+   If the web server runs as another user than yours, such as `www-data`, type `sudo -u www-data php artisan laradar:watch`. Do the same with
+   `php artisan optimize` and with the check below. That user must be able to write to `storage`.
+
 **If you cache the configuration,** run `php artisan optimize` (or `config:cache`) between the second and the third step. Restart what already
 runs, so that it records too: queue workers with `php artisan queue:restart`, and Horizon or Octane if you use them.
 
