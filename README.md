@@ -9,13 +9,16 @@ It needs Laravel 13 and PHP 8.3 or later, 64-bit, on a host with a persistent di
 
 **Upgrade the Laradar server before this package.** An older server does not know the newer records and sets them aside.
 
-<!-- ADDRESS-TO-FILL-IN: remove this comment and the next line when the package is on Packagist. -->
-The package is not released yet, so the command below does not find it.
-
 1. Add the package. Laravel discovers it by itself.
 
    ```bash
    composer require laradarapp/laradar-beacon
+   ```
+
+   If Composer answers that it cannot find the package, it is not on Packagist yet. Tell Composer where it is, and repeat the command:
+
+   ```bash
+   composer config repositories.laradar-beacon vcs https://github.com/laradarapp/laradar-beacon
    ```
 
 2. Add two lines to `.env`. The settings page of the environment in Laradar shows both. Recording is on once there is a token.
@@ -228,29 +231,29 @@ directory of the spool. The token is never printed, logged or put on a command l
 
   <!-- ADDRESS-TO-FILL-IN: remove this comment and the next line when the checksums are in src/WatcherRelease.php. -->
   It is the only way for now, because no program is released yet.
-- What its messages mean stands in the README of laradar-watcher.
+- What its messages mean stands in the [README of laradar-watcher](https://github.com/laradarapp/laradar-watcher#readme).
 - The worker is not recorded as a command.
 
 ### As a service of its own
 
-laradar-watcher can also run without `laradar:watch`, as a service of the system with its own user or in its own small container. Its README explains
-how. Then set `LARADAR_ENABLED=true` in the application, which needs neither the address nor the token, and [prepare the spool](#permissions).
-
-<!-- ADDRESS-TO-FILL-IN: link laradar-watcher above, and the guide of Laradar below. -->
+laradar-watcher can also run without `laradar:watch`, as a service of the system with its own user or in its own small container. [Its README](https://github.com/laradarapp/laradar-watcher#readme)
+explains how. Then set `LARADAR_ENABLED=true` in the application, which needs neither the address nor the token, and [prepare the spool](#permissions).
 
 ## The server
 
-Laradar, the server, stores and shows the events. Its guide covers the whole installation.
+[Laradar](https://github.com/laradarapp/laradar), the server, stores and shows the events.
+[Its guide](https://github.com/laradarapp/laradar/blob/dev/GUIDE.md) covers the whole installation.
 
 ## Releasing
 
-Nothing here is automatic. **laradar-watcher is released first,** because this package holds its checksums. Then fill in
-`src/WatcherRelease.php`: the version of laradar-watcher, the address of the directory that holds its binaries, and the checksum of each from its
-`SHA256SUMS`:
+The release is a pushed tag, from which Composer takes the version. Nothing is built for it, and everything before it is done by hand.
+
+**laradar-watcher is released first,** because this package holds its checksums. Then fill in `src/WatcherRelease.php`: the version of
+laradar-watcher, the address of its release, and the checksum of each program from its `SHA256SUMS`:
 
 ```php
 public string $version = '0.1.0',
-public string $address = 'https://…',
+public string $address = 'https://github.com/laradarapp/laradar-watcher/releases/download/v0.1.0',
 public array $checksums = [
     'laradar-watcher-linux-arm64' => '…',
     'laradar-watcher-linux-x86_64' => '…',
@@ -258,7 +261,7 @@ public array $checksums = [
 ],
 ```
 
-On each of these systems, `php artisan laradar:watch --check` without `LARADAR_WATCHER_BINARY` has to download the program and run it.
+Download `SHA256SUMS` once more and compare it with these lines.
 
 On the commit to be released, in this order:
 
@@ -268,8 +271,19 @@ On the commit to be released, in this order:
    with the machine. Neither budget is raised to fit a result.
 4. `bash tests/EndToEnd/run.sh` in the repository of the server, with the commits of the server and the watcher that this release is meant to work with. **It must pass.**
 5. `git archive HEAD | tar -t` lists only `composer.json`, `LICENSE`, `README.md`, `config/` and `src/`.
+6. Push the commit, then the tag:
 
-Publishing comes after these.
+   ```bash
+   git tag -a v0.1.0 -m 'laradar-beacon 0.1.0'
+   git push origin v0.1.0
+   ```
+
+After a commit that changes only `src/WatcherRelease.php` or documents, the second to fourth points need not be repeated.
+
+A version with a suffix, such as `v0.1.0-rc.1`, is a trial that Composer installs only when it is asked for by name. Use one to install the package in a new
+application, on macOS and on Linux: `php artisan laradar:watch --check` without `LARADAR_WATCHER_BINARY` has to download the program and run it.
+
+**A tag is never moved.** Whoever installed it would keep the old code under the same version. A fault gets a new version.
 
 ## Licence
 
