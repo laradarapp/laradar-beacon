@@ -12,8 +12,41 @@ of which only the event is raised, because writing such a line takes Laravel far
 
 ## Figures on Linux
 
-This is what the budget is meant for. A Debian 13 server (x86_64) with 4 shared vCPUs and ext4, idle but for the benchmark, 30 December 2026, PHP 8.3.38 and 8.4.29.
-The benchmark ran three times with each PHP version, in turn, 20 seconds apart, on commits `627eb79`, `4cc338e` and `0b6934d`, which is the current code. The load average of the last minute was
+This is what the budget is meant for. Commit `0342aa3`, a Debian 13 server (x86_64) with 4 shared vCPUs and ext4, idle but for the benchmark, 31 December 2026. It ran once with
+each PHP version, one after the other. Load average of the last minute 0.08 before PHP 8.3 and 0.23 before PHP 8.4. In ms or MB:
+
+| Shape | Figure | Budget | PHP 8.3.38 | PHP 8.4.29 |
+| --- | --- | --- | --- | --- |
+| 100 records | in the request, without writes | 0.25 ms | 0.243 | 0.184 |
+| 500 records | in the request, without writes | 1 ms | 0.767 | 0.842 |
+| 500 ordinary records | each write during the request | 1 ms | 0.780 | 0.755 |
+| 1 MB | each write during the request | 5 ms | 0.667 | 0.626 |
+| 100 records | after the response | 0.5 ms | 0.300 | 0.295 |
+| Just under 1 MB | after the response | 5 ms | 0.696 | 0.650 |
+| Large context | in the request, without writes | 5 ms | 1.590 | 1.634 |
+| 500 records | extra peak memory | 1 MB | 0.266 | 0.266 |
+| Just under 1 MB | extra peak memory | 4 MB | 0.994 | 0.994 |
+| Large context | extra peak memory | 1 MB | 0.848 | 0.848 |
+
+**Every figure is within budget, but that of 100 records in the request is close to its limit with PHP 8.3.** Single runs of it lie on both sides of the limit, so another
+benchmark may end over it, as one of the earlier ones did. The five runs behind each time, in ms:
+
+| Shape | Figure | PHP 8.3.38 | PHP 8.4.29 |
+| --- | --- | --- | --- |
+| 100 records | in the request, without writes | 0.263, 0.298, 0.243, 0.148, 0.172 | 0.265, 0.246, 0.177, 0.136, 0.184 |
+| 500 records | in the request, without writes | 0.876, -0.015, 0.613, 0.767, 0.843 | 1.065, 0.909, 0.679, 0.736, 0.842 |
+| 500 ordinary records | each write during the request | 0.800, 0.780, 0.805, 0.753, 0.772 | 0.749, 0.738, 0.755, 0.757, 0.759 |
+| 1 MB | each write during the request | 0.739, 0.754, 0.613, 0.667, 0.647 | 0.626, 0.651, 0.623, 0.600, 0.658 |
+| 100 records | after the response | 0.300, 0.323, 0.306, 0.300, 0.300 | 0.301, 0.290, 0.295, 0.292, 0.295 |
+| Just under 1 MB | after the response | 0.696, 0.670, 0.760, 0.672, 0.728 | 0.686, 0.650, 0.720, 0.643, 0.623 |
+| Large context | in the request, without writes | 1.577, 1.636, 1.642, 1.590, 1.566 | 1.546, 1.634, 1.640, 1.641, 1.569 |
+
+A run is the difference between two medians, so noise can make one negative.
+
+### Earlier on Linux
+
+A Debian 13 server (x86_64) with 4 shared vCPUs and ext4, idle but for the benchmark, 30 December 2026, PHP 8.3.38 and 8.4.29.
+The benchmark ran three times with each PHP version, in turn, 20 seconds apart, on commits `627eb79`, `4cc338e` and `0b6934d`. The load average of the last minute was
 0.00 to 0.85 before each run, most of it from the benchmark itself. Each column has the three results, in ms or MB. Figures in bold are over budget.
 
 | Shape | Figure | Budget | PHP | `627eb79` | `4cc338e` | `0b6934d` |
