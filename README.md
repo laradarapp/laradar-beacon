@@ -224,13 +224,11 @@ the username or email address are recorded, unless `LARADAR_IGNORE` contains `us
 `php artisan laradar:watch` starts laradar-watcher, a small program without dependencies, and gives it `LARADAR_URL`, `LARADAR_TOKEN` and the
 directory of the spool. The token is never printed, logged or put on a command line.
 
-- There is one for Linux (x86_64 and arm64) and for macOS (arm64). It is downloaded once for each version, to `storage/app/laradar-watcher`, and
+- There is one for Linux (x86_64 and arm64) and for macOS (arm64). It is downloaded once for each version from the
+  [releases of laradar-watcher](https://github.com/laradarapp/laradar-watcher/releases) to `storage/app/laradar-watcher`, and
   is run only if its SHA-256 checksum is the one that this package holds. The user of the worker must be able to write there.
 - **To use a program that you installed yourself,** set `LARADAR_WATCHER_BINARY` to its full path. Nothing is downloaded then. That is the way for a
   host without access to the internet, for a `storage` from which nothing may be run, and for an image that should hold everything.
-
-  <!-- ADDRESS-TO-FILL-IN: remove this comment and the next line when the checksums are in src/WatcherRelease.php. -->
-  It is the only way for now, because no program is released yet.
 - What its messages mean stands in the [README of laradar-watcher](https://github.com/laradarapp/laradar-watcher#readme).
 - The worker is not recorded as a command.
 

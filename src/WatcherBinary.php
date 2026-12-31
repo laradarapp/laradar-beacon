@@ -53,7 +53,7 @@ final readonly class WatcherBinary
 
         $checksum = $this->release->checksums[$name] ?? null;
 
-        if ($checksum === null || $this->release->address === WatcherRelease::NO_ADDRESS) {
+        if ($checksum === null) {
             throw new RuntimeException("There is no released {$name} yet. Set LARADAR_WATCHER_BINARY to the full path of a laradar-watcher.");
         }
 

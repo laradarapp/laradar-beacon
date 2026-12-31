@@ -101,15 +101,21 @@ it('removes what a stopped download left, and nothing else', function (): void {
     expect($running)->not->toBeFile();
 });
 
-it('downloads nothing before there is a release', function (WatcherRelease $release): void {
+it('knows the address and a checksum of every released binary', function (): void {
+    $release = new WatcherRelease;
+
+    expect($release->address)->toBe("https://github.com/laradarapp/laradar-watcher/releases/download/v{$release->version}")
+        ->and($release->checksums)->toHaveKeys(['laradar-watcher-linux-arm64', 'laradar-watcher-linux-x86_64', 'laradar-watcher-macos-arm64'])
+        ->toHaveCount(3)
+        ->each->toMatch('/^[0-9a-f]{64}$/');
+});
+
+it('downloads nothing without a checksum', function (): void {
     Http::fake();
 
-    expect(fn () => (new WatcherBinary($release))->path(null))->toThrow(RuntimeException::class, 'Set LARADAR_WATCHER_BINARY');
+    expect(fn () => (new WatcherBinary(new WatcherRelease('1.2.3', RELEASE_ADDRESS, [])))->path(null))->toThrow(RuntimeException::class, 'Set LARADAR_WATCHER_BINARY');
     Http::assertNothingSent();
-})->with([
-    'without an address' => fn () => new WatcherRelease('1.2.3', checksums: [$this->name => 'any']),
-    'without a checksum' => fn () => new WatcherRelease('1.2.3', RELEASE_ADDRESS),
-]);
+});
 
 it('takes the binary that the user installed, whatever was released', function (): void {
     Http::fake();
