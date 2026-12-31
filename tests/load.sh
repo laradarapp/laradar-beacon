@@ -8,8 +8,8 @@
 # the packages of `composer install`.
 #
 # macOS: its own httpd and ab are used, so only a php-fpm is needed.
-# Debian: apache2 (2.4.59 or later), apache2-utils, curl, and of PHP the packages fpm, cli, mbstring, sqlite3 and xml. The apache2 service itself is
-# not used and may be stopped.
+# Debian: apache2-bin (2.4.59 or later), apache2-utils, curl, and of PHP the packages fpm, cli, mbstring, sqlite3 and xml. The package apache2, with
+# its service, is not needed.
 #
 # TMPDIR chooses the disk that is written to. Debian 13 keeps /tmp in memory, so name a directory on a real disk there.
 
