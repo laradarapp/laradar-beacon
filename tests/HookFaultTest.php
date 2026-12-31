@@ -95,6 +95,9 @@ it('leaves the application alone when a hook fails', function (Closure $action):
 ]);
 
 it('leaves work outside a request alone when a hook fails', function (Closure $work): void {
+    // A fault is logged once a minute, so the minute must not change in between.
+    Fakes::$time = time();
+
     $outcome = function (?Closure $clock = null) use ($work): mixed {
         useDatabaseQueue();
         $kernel = useConsoleKernel();
