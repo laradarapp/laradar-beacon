@@ -15,12 +15,6 @@ It needs Laravel 13 and PHP 8.3 or later, 64-bit, on a host with a persistent di
    composer require laradarapp/laradar-beacon
    ```
 
-   If Composer answers that it cannot find the package, it is not on Packagist yet. Tell Composer where it is, and repeat the command:
-
-   ```bash
-   composer config repositories.laradar-beacon vcs https://github.com/laradarapp/laradar-beacon
-   ```
-
 2. Add two lines to `.env`. The settings page of the environment in Laradar shows both. Recording is on once there is a token.
 
    ```ini
