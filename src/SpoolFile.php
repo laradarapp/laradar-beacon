@@ -25,9 +25,11 @@ final class SpoolFile
     }
 
     /**
-     * Write a complete new file, or leave nothing behind. It gets its mode while it is still empty.
+     * Write a complete new file, or leave nothing behind.
      *
-     * Changing the umask instead would change it for every thread of the process, and so for files of the application.
+     * The umask decides on the mode with which the file is created. It gets its own mode right after that, before anything
+     * is written to it, so nobody else can open it while it has content, unless they opened it while it was empty. Setting
+     * the umask would close that moment, but for every thread of the process, and so for files of the application.
      */
     public static function create(string $temporary, string $content): bool
     {

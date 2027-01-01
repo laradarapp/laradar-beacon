@@ -60,8 +60,8 @@ php artisan laradar:watch --check
 ```
 
 It tests the address, the token and the spool, and may run beside the worker. Every line has to begin with `ok:`. If one
-begins with `failed:`, it ends with another status than 0. A line that begins with `warning:` is advice: the address in `LARADAR_URL`
-begins with `http://`, for example, so that the token crosses the network unprotected. Both the check and the worker also say so when recording is off.
+begins with `failed:`, it ends with another status than 0. From laradar-watcher 0.2.2 on, a line before them may begin with `warning:`. It is advice and no
+failure: the address in `LARADAR_URL` begins with `http://`, for example, so that the token crosses the network unprotected. Both the check and the worker also say so when recording is off.
 
 ### Keep it running
 
