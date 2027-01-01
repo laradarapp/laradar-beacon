@@ -225,7 +225,7 @@ Recording is on when `LARADAR_TOKEN` is set, unless `LARADAR_ENABLED` says other
 | `LARADAR_SAMPLE_COMMANDS` | `1` | The same for artisan commands |
 | `LARADAR_SAMPLE_SCHEDULED_TASKS` | `1` | The same for scheduled tasks |
 | `LARADAR_SERVER_NAME` | | What this server is called in Laradar. When empty, it is the name of the host. Set it in containers, whose host names are random and change with every deploy |
-| `LARADAR_REDACT` | | More names of secret keys, separated by commas. In the context of a log line, the value of every key whose name contains one of them is replaced by `[redacted]`. These always count: `password`, `passwd`, `secret`, `token`, `authorization`, `cookie`, `signature`, `api_key`, `api-key`, `apikey`, `card`, `cvv`, `cvc`, `ssn` |
+| `LARADAR_REDACT` | | More names of secret keys, separated by commas. In the context of a log line, the value of every key whose name contains one of them is replaced by `[redacted]`. These always count: `password`, `passwd`, `secret`, `token`, `authorization`, `cookie`, `signature`, `api_key`, `api-key`, `apikey`, `card`, `cvv`, `cvc`, `ssn`, `pwd`, `passphrase`, `private_key`, `private-key`, `privatekey`, `access_key`, `access-key`, `accesskey`, `credential`, `bearer`, `csrf`. So do three whole words, which are part of ordinary names: `pass` and `session` (also with `id` after it) at the end of a name, such as `db_pass`, `shop_session` and `session_id`, and `otp` anywhere in it, such as `otp_code` |
 | `LARADAR_USER_NAME_ATTRIBUTE` | `name` | The attribute of the user model that holds the name |
 | `LARADAR_USER_USERNAME_ATTRIBUTE` | | The attribute that holds the username. When empty, it is `email`, or else `username` |
 

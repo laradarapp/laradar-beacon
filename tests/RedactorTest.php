@@ -33,6 +33,20 @@ it('knows the default names', function (string $name): void {
     expect((new Redactor)->redact([$name => 'marker', 'iban' => 'kept']))->toBe([$name => '[redacted]', 'iban' => 'kept']);
 })->with([
     'password', 'passwd', 'secret', 'token', 'authorization', 'cookie', 'signature', 'api_key', 'api-key', 'apikey', 'card', 'cvv', 'cvc', 'ssn',
+    'pwd', 'db_pwd', 'passphrase', 'private_key', 'private-key', 'privateKey', 'AWS_ACCESS_KEY_ID', 'access-key', 'accessKey',
+    'credential', 'credentials', 'bearer', 'bearer_value', '_csrf', 'csrfValue',
+    'pass', 'PASS', 'db_pass', 'smtp-pass', 'dbPass', 'user.pass',
+    'otp', 'OTP', 'otp_code', 'user_otp', 'otpCode', 'userOtp',
+    'session', 'Session', 'shop_session', 'session_id', 'session-id', 'sessionId', 'userSession',
+]);
+
+it('keeps ordinary names that only look like secret ones', function (string $name): void {
+    expect((new Redactor)->redact([$name => 'kept']))->toBe([$name => 'kept']);
+})->with([
+    'passed', 'passenger', 'passport', 'bypass', 'compass', 'pass_rate', 'passCount', 'tests_passed',
+    'footprint', 'spotPrice', 'hotplug', 'options',
+    'sessions', 'session_count', 'session_duration', 'possession', 'sessionType',
+    'accessed_at', 'private', 'key', 'cwd',
 ]);
 
 it('turns every value into a plain one', function (mixed $value, mixed $expected): void {

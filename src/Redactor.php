@@ -42,7 +42,20 @@ final class Redactor
     private const array SECRET_NAMES = [
         'password', 'passwd', 'secret', 'token', 'authorization', 'cookie', 'signature',
         'api_key', 'api-key', 'apikey', 'card', 'cvv', 'cvc', 'ssn',
+        'pwd', 'passphrase', 'private_key', 'private-key', 'privatekey', 'access_key', 'access-key', 'accesskey',
+        'credential', 'bearer', 'csrf',
     ];
+
+    /** Where a word of a name begins and ends: beside anything but a letter, or where capitals divide the words. */
+    private const string WORD_START = '(?:(?<!\p{L})|(?-i:(?<=\p{Ll})(?=\p{Lu})))';
+
+    private const string WORD_END = '(?:(?!\p{L})|(?-i:(?<=\p{Ll})(?=\p{Lu})))';
+
+    /**
+     * Names that are part of ordinary ones, such as `passenger`, `footprint` and `session_count`. So `pass` counts as the
+     * last word of a name only, `session` as the last one or before `id`, and `otp` as any word.
+     */
+    private const string SECRET_WORDS = self::WORD_START.'(?:pass\z|session(?:[_-]?id)?\z|otp'.self::WORD_END.')';
 
     /** A context that is copied counts at most this many bytes, with so many for each value besides its text. */
     private const int MAX_COPIED_BYTES = 512;
@@ -179,6 +192,8 @@ final class Redactor
         foreach ($groups as $first => $rests) {
             $patterns[] = preg_quote((string) $first, '/').'(?:'.implode('|', $rests).')';
         }
+
+        $patterns[] = self::SECRET_WORDS;
 
         return '/'.implode('|', $patterns).'/iu';
     }
