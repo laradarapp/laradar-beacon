@@ -119,6 +119,7 @@ sudo supervisorctl restart laradar # or however you run laradar:watch
 ```
 
 **Do not leave out the second line.** A configuration that was cached before the update lacks the settings that the update brought.
+Until it is cached again, the package uses their defaults and passes over what `.env` says about them.
 
 **A version whose second number is higher needs its own command.** While the first number is 0, Composer keeps an app on the second one that it
 was installed with: `composer update` moves it from 0.1.0 to 0.1.1, and never to 0.2.0. For that, name the version in place of the first line:
@@ -126,7 +127,6 @@ was installed with: `composer update` moves it from 0.1.0 to 0.1.1, and never to
 ```bash
 composer require laradarapp/laradar-beacon:^0.2
 ```
-Until it is cached again, the package uses their defaults and passes over what `.env` says about them.
 
 **Restart `laradar:watch` after a changed `.env` and after every deploy too.** It reads its settings once, when it starts. A cached
 configuration has to be cached again before that. Whatever is not yet sent stays in the spool in the meantime.
