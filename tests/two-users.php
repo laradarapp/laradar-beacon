@@ -7,6 +7,7 @@ declare(strict_types=1);
  *
  *     php two-users.php write <spool> <umask> <chunks> [<file limit>]
  *     php two-users.php log <spool> <unix time>
+ *     php two-users.php close <spool>
  */
 
 use Illuminate\Support\Facades\Log;
@@ -32,6 +33,13 @@ if ($action === 'log') {
     });
 
     (new FaultLog($spool))->report(new RuntimeException('A problem.'));
+
+    exit(0);
+}
+
+if ($action === 'close') {
+    $usage = new SpoolUsage($spool, SpoolUsage::DEFAULT_MAX_FILES, SpoolUsage::DEFAULT_MAX_BYTES);
+    echo (new SpoolWriter($spool, $usage))->close() ? 'closed' : 'left open', "\n";
 
     exit(0);
 }

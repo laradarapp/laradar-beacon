@@ -73,8 +73,8 @@ final class WatchCommand extends Command
             ));
             $spool->prepare();
 
-            if (! $this->option('check')) {
-                $spool->close();
+            if (! $this->option('check') && ! $spool->close()) {
+                $this->warn("Every user of this machine can write to the spool {$environment['LARADAR_SPOOL']}, so its modes were left as they are. Once every user that writes to it is in one group, close it: sudo find '{$environment['LARADAR_SPOOL']}' -type d -exec chmod 2770 {} +");
             }
         } catch (RuntimeException $problem) {
             $this->error($problem->getMessage());

@@ -184,16 +184,19 @@ sudo usermod --append --groups www-data laradar-watcher
 - All of these users must also be able to enter the directories above `storage/laradar`.
 - `php artisan laradar:watch --check`, typed as the user of the worker, tells you whether it can use the spool, once the application has written to it.
 
-**A spool that was made by version 0.2.2 or older** lets other users of the machine see what is in it, and read the
-batches that laradar-watcher has made and not sent yet. From the next version on, `laradar:watch` takes that from the directories of the spool when it starts, where they belong to its own user. It may not change those of another
-user. Then, and where laradar-watcher runs as a service of its own, type this once in the directory of the application:
+**A spool that was made by version 0.2.2 or older** lets other users of the machine see what is in it, and read the batches that laradar-watcher has made and
+not sent yet. From the next version on, `laradar:watch` takes that from the directories of the spool when it starts, where they belong to its own user. Once
+`storage/laradar` itself is closed, nobody else reaches what is inside. laradar-watcher does the same from 0.2.2 on. An older one makes `batches` readable
+to others each time it starts, which matters only while `storage/laradar` is open.
+
+Neither may change the directories of another user. Then, and where laradar-watcher runs as a service of its own, type this once in the directory of the application:
 
 ```bash
 sudo find storage/laradar -type d -exec chmod 2770 {} +
 ```
 
-Every user that writes to the spool has to be in its group by then. If yours has worked without that until now, because everybody may write to these
-directories (`777`), create the group first, as above. `laradar:watch` does not change such directories.
+**Every user that writes to the spool has to be in its group by then,** or its records are lost. If yours has worked without that until now, because everybody may
+write to some of these directories (`777`), create the group first, as above. While there is one such directory, `laradar:watch` changes the mode of none, and says so when it starts.
 
 ### Limits
 

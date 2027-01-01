@@ -101,6 +101,25 @@ if as stranger ls "$spool" 2>/dev/null; then
 fi
 pass "$check"
 
+check='a user outside the group goes on writing to directories that everybody can write to'
+open=/srv/app/open
+beacon web write "$open" 022 1 || fail "$check"
+chmod 2755 "$open"
+chmod 2777 "$open/tmp" "$open/ready"
+beacon stranger write "$open" 022 1 || fail "$check"
+[ "$(beacon web close "$open")" = 'left open' ] || fail "$check"
+[ "$(stat --format=%a "$open" "$open/tmp" "$open/ready" | xargs)" = '2755 2777 2777' ] || fail "$check"
+beacon stranger write "$open" 022 1 || fail "$check"
+[ "$(find "$open/ready" -name '*.ndjson' | wc -l)" -eq 3 ] || fail "$check"
+pass "$check"
+
+check='the owner closes a spool that other users can only read'
+chmod 2775 "$open" "$open/tmp" "$open/ready"
+[ "$(beacon web close "$open")" = closed ] || fail "$check"
+[ "$(stat --format=%a "$open" "$open/tmp" "$open/ready" | xargs)" = '2770 2770 2770' ] || fail "$check"
+beacon worker write "$open" 077 1 || fail "$check"
+pass "$check"
+
 check='nothing is written to a disk with less than 1 GB free'
 refused 'less than 1073741824 bytes free' web write /small/laradar 022 1 || fail "$check"
 [ -z "$(ls /small/laradar/ready)" ] || fail "$check"

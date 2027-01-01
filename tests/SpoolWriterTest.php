@@ -100,18 +100,52 @@ it('takes from other users what an older version let them do', function (): void
     $writer = spoolWriter($spool);
     $writer->prepare();
     mkdir("{$spool}/batches");
-    $modes = ['' => 0o775, '/tmp' => 0o755, '/ready' => 0o777, '/batches' => 0o770];
+    $modes = ['' => 0o775, '/tmp' => 0o755, '/ready' => 0o2775, '/batches' => 0o770];
 
     foreach ($modes as $directory => $mode) {
         chmod($spool.$directory, $mode);
     }
 
-    $writer->close();
+    expect($writer->close())->toBeTrue();
     clearstatcache();
 
-    // Where everybody can write, the application may rely on it.
     expect(array_map(fn (string $directory): int => fileperms($spool.$directory) & 0o777, array_keys($modes)))
-        ->toBe([0o770, 0o750, 0o777, 0o770]);
+        ->toBe([0o770, 0o750, 0o770, 0o770]);
+});
+
+it('changes no mode of a spool that other users write to', function (int ...$modes): void {
+    $spool = "{$this->directory}/spool";
+    $writer = spoolWriter($spool);
+    $writer->prepare();
+    mkdir("{$spool}/batches");
+    $directories = [$spool, "{$spool}/tmp", "{$spool}/ready", "{$spool}/batches"];
+    array_map(chmod(...), $directories, $modes);
+
+    // Such a user could no longer enter the spool, and would lose every record.
+    expect($writer->close())->toBeFalse();
+    clearstatcache();
+
+    expect(array_map(fn (string $directory): int => fileperms($directory) & 0o777, $directories))->toBe($modes);
+})->with([
+    'tmp and ready' => [0o755, 0o777, 0o777, 0o755],
+    'the spool itself' => [0o777, 0o775, 0o775, 0o775],
+    'batches' => [0o775, 0o775, 0o775, 0o777],
+]);
+
+it('changes no mode when other users write to what a link leads to', function (): void {
+    $spool = "{$this->directory}/spool";
+    $writer = spoolWriter($spool);
+    $writer->prepare();
+    chmod($spool, 0o755);
+    mkdir("{$this->directory}/other");
+    chmod("{$this->directory}/other", 0o777);
+    rmdir("{$spool}/tmp");
+    symlink("{$this->directory}/other", "{$spool}/tmp");
+
+    expect($writer->close())->toBeFalse();
+    clearstatcache();
+
+    expect(fileperms($spool) & 0o777)->toBe(0o755);
 });
 
 it('does not change what a link in the spool leads to', function (): void {

@@ -286,6 +286,22 @@ it('closes an existing spool to other users, unless it only checks', function (a
     }
 })->with(['the worker' => [[], 0o770], 'a check' => [['--check'], 0o775]]);
 
+it('leaves a spool open that other users write to, and says how to close it', function (): void {
+    fakeWatcher($this->directory, '');
+    $spool = "{$this->base}/storage/laradar";
+
+    foreach (['' => 0o755, '/ready' => 0o777, '/tmp' => 0o777] as $directory => $mode) {
+        mkdir($spool.$directory);
+        chmod($spool.$directory, $mode);
+    }
+
+    $result = watch($this->base)->wait()->throw();
+    clearstatcache();
+
+    expect(fileperms($spool) & 0o777)->toBe(0o755)
+        ->and(substr_count($result->output().$result->errorOutput(), "sudo find '{$spool}' -type d -exec chmod 2770 {} +"))->toBe(1);
+});
+
 it('says so when it cannot create the spool', function (): void {
     fakeWatcher($this->directory, '');
     file_put_contents("{$this->base}/storage/laradar", '');

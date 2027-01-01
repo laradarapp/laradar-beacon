@@ -83,24 +83,36 @@ final readonly class SpoolWriter
     /**
      * Take from users outside the group what older versions let them do in the directories of the spool.
      *
-     * Only the owner of a directory can, and a failure is no reason to stop. Where others can even write, the application
-     * may rely on it, and would lose its records without it.
+     * Where others can write to any of them, part of the application may run as such a user. It would lose its records if
+     * it could no longer enter the spool, so then no mode is changed, and the result is false. Only the owner of a directory
+     * can change its mode, and a failure is no reason to stop.
      */
-    public function close(): void
+    public function close(): bool
     {
+        $modes = [];
+
         foreach ([$this->path, "{$this->path}/tmp", "{$this->path}/ready", "{$this->path}/batches"] as $directory) {
             clearstatcache(true, $directory);
 
-            if (is_link($directory) || ! is_dir($directory)) {
-                continue;
+            // Also through a link: what matters is whether others can write there.
+            if (is_dir($directory)) {
+                $modes[$directory] = (int) @fileperms($directory) & 0o7777;
             }
+        }
 
-            $mode = (int) @fileperms($directory) & 0o7777;
+        foreach ($modes as $mode) {
+            if (($mode & self::OTHERS_WRITE) !== 0) {
+                return false;
+            }
+        }
 
-            if (($mode & self::OTHERS) !== 0 && ($mode & self::OTHERS_WRITE) === 0) {
+        foreach ($modes as $directory => $mode) {
+            if (($mode & self::OTHERS) !== 0 && ! is_link($directory)) {
                 @chmod($directory, $mode & ~self::OTHERS);
             }
         }
+
+        return true;
     }
 
     /**
