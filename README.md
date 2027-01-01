@@ -229,7 +229,7 @@ Recording is on when `LARADAR_TOKEN` is set, unless `LARADAR_ENABLED` says other
 | `LARADAR_SAMPLE_COMMANDS` | `1` | The same for artisan commands |
 | `LARADAR_SAMPLE_SCHEDULED_TASKS` | `1` | The same for scheduled tasks |
 | `LARADAR_SERVER_NAME` | | What this server is called in Laradar. When empty, it is the name of the host. Set it in containers, whose host names are random and change with every deploy |
-| `LARADAR_REDACT` | | More names of secret keys, separated by commas. In the context of a log line, the value of every key whose name contains one of them is replaced by `[redacted]`. These always count: `password`, `passwd`, `secret`, `token`, `authorization`, `cookie`, `signature`, `api_key`, `api-key`, `apikey`, `card`, `cvv`, `cvc`, `ssn`, `pwd`, `passphrase`, `private_key`, `private-key`, `privatekey`, `access_key`, `access-key`, `accesskey`, `credential`, `bearer`, `csrf`. So do three whole words, which are part of ordinary names: `pass` and `session` (also with `id` after it) at the end of a name, such as `db_pass`, `shop_session` and `session_id`, and `otp` anywhere in it, such as `otp_code` |
+| `LARADAR_REDACT` | | More names of secret keys, separated by commas. In the context of a log line, the value of every key whose name contains one of them is replaced by `[redacted]`. These always count: `password`, `passwd`, `secret`, `token`, `authorization`, `cookie`, `signature`, `api_key`, `api-key`, `apikey`, `card`, `cvv`, `cvc`, `pwd`, `passphrase`, `private_key`, `private-key`, `privatekey`, `access_key`, `access-key`, `accesskey`, `credential`, `bearer`, `csrf`, `dbpass`, `sessid`. `pass`, `session`, `otp`, `totp` and `ssn` count only as [words of a key](#secret-words) |
 | `LARADAR_USER_NAME_ATTRIBUTE` | `name` | The attribute of the user model that holds the name |
 | `LARADAR_USER_USERNAME_ATTRIBUTE` | | The attribute that holds the username. When empty, it is `email`, or else `username` |
 
@@ -249,6 +249,22 @@ Recording is on when `LARADAR_TOKEN` is set, unless `LARADAR_ENABLED` says other
 - A request, job, command or task that the application ends with `exit`, `die` or `dd()` leaves no records, except those already written while it ran. That happens every 500 records or 1 MB, and when a record is added more than five seconds after the first one that waits.
 - Log lines below the application's own `LOG_LEVEL` are not recorded, whatever `LARADAR_LOG_LEVEL` says.
 - An exception is not recorded when the application stops its report first, with `reportable(...)->stop()` or with a `report()` method on the exception itself.
+
+### Secret words
+
+The names in `LARADAR_REDACT`, and those listed with it, count wherever they stand in a key and in any case. So `card` also hides `discarded`: one value too few is better than a card number.
+Five more are part of many ordinary names, and count only as words. A word begins and ends beside a digit, `_`, `-` or anything else that is no letter, and where capitals divide a name,
+as in `dbPass`, `DBPass` and `OTPCode`.
+
+| Word | Hides | Does not hide |
+| --- | --- | --- |
+| `pass` | As the last word, also with digits or `hash` after it, the latter with or without `_` or `-`: `pass`, `db_pass`, `pass1`, `pass_hash` | `passenger`, `bypass`, `BYPASS`, `pass_count` |
+| `session` | As the last word, also with `id` or `key` after it, with or without `_` or `-`: `shop_session`, `session_id`, `sessionKey` | `sessions`, `session_count` |
+| `otp` | Anywhere: `otp`, `otp_code`, `userOtp`, `OTPCode` | `footprint`, `hotplug` |
+| `totp` | Anywhere: `totp`, `totp_code`, `userTotp` | `autotopup` |
+| `ssn` | At the beginning or the end of a word: `user_ssn`, `userSSN`, `userssn`, `ssnlast4` | `className`, `businessName`, `userssnlast4` |
+
+Nothing divides a name of capitals alone, such as `SMTPPASS`. Only `DBPASS` and `PHPSESSID` are covered, by `dbpass` and `sessid`. Add others to `LARADAR_REDACT`.
 
 ## What is never recorded
 

@@ -41,21 +41,10 @@ final class Redactor
      */
     private const array SECRET_NAMES = [
         'password', 'passwd', 'secret', 'token', 'authorization', 'cookie', 'signature',
-        'api_key', 'api-key', 'apikey', 'card', 'cvv', 'cvc', 'ssn',
+        'api_key', 'api-key', 'apikey', 'card', 'cvv', 'cvc',
         'pwd', 'passphrase', 'private_key', 'private-key', 'privatekey', 'access_key', 'access-key', 'accesskey',
-        'credential', 'bearer', 'csrf',
+        'credential', 'bearer', 'csrf', 'dbpass', 'sessid',
     ];
-
-    /**
-     * Names that are part of ordinary ones, such as `passenger`, `footprint` and `session_count`. So `pass` counts as the
-     * last word of a name only, `session` as the last one or before `id`, and `otp` as any word. A word begins and ends
-     * beside anything but a letter, or where capitals divide the words.
-     *
-     * Each one looks back only after its own letters. Looking back first would double the time that every name takes.
-     */
-    private const string SECRET_WORDS = 'pass\z(?:(?<!\p{L}(?s:.{4}))|(?-i:(?<=\p{Ll}\p{Lu}(?s:.{3}))))'
-        .'|session(?:(?<!\p{L}(?s:.{7}))|(?-i:(?<=\p{Ll}\p{Lu}(?s:.{6}))))(?:[_-]?id)?\z'
-        .'|otp(?:(?<!\p{L}(?s:.{3}))|(?-i:(?<=\p{Ll}\p{Lu}(?s:.{2}))))(?:(?!\p{L})|(?-i:(?<=\p{Ll})(?=\p{Lu})))';
 
     /** A context that is copied counts at most this many bytes, with so many for each value besides its text. */
     private const int MAX_COPIED_BYTES = 512;
@@ -193,9 +182,31 @@ final class Redactor
             $patterns[] = preg_quote((string) $first, '/').'(?:'.implode('|', $rests).')';
         }
 
-        $patterns[] = self::SECRET_WORDS;
+        return '/'.implode('|', [...$patterns, ...self::words()]).'/iu';
+    }
 
-        return '/'.implode('|', $patterns).'/iu';
+    /**
+     * The patterns of secret names that are also part of ordinary ones, such as `passenger`, `footprint`, `className` and
+     * `session_count`. They count only as words of a name. A word begins and ends beside anything but a letter, or where
+     * capitals divide the words, as in `dbPass`, `DBPass` and `OTPCode`. Nothing divides `BYPASS`.
+     *
+     * @return list<string>
+     */
+    private static function words(): array
+    {
+        // Each looks back only after its own letters. Looking back first would double the time that every name takes.
+        $begins = fn (int $length): string => '(?:(?<!\p{L}(?s:.{'.$length.'}))|(?-i:(?<=\p{Ll}\p{Lu}(?s:.{'.($length - 1).'}))'
+            .'|(?<=\p{Lu}\p{Lu}\p{Ll}(?s:.{'.($length - 2).'}))))';
+        $ends = '(?:(?!\p{L})|(?-i:(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})))';
+
+        return [
+            "pass{$begins(4)}(?:\d*|[_-]?hash)\z",
+            "session{$begins(7)}(?:[_-]?(?:id|key))?\z",
+            "otp{$begins(3)}{$ends}",
+            "totp{$begins(4)}{$ends}",
+            // Also at only one end of a word, as in `userssn` and `ssnlast4`.
+            "ssn(?:{$begins(3)}|{$ends})",
+        ];
     }
 
     /**

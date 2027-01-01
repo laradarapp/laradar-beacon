@@ -202,6 +202,18 @@ The times do not tell them apart. In processor instructions, which the load does
 
 The log lines of the benchmark all have the same context keys, which is the best case for remembering which keys are secret.
 
+## What a new key of a log context costs
+
+Whether a key is secret is found out at its first use in a request and then remembered. Measured alone, without the rest of the package: one context with 50 ordinary keys and a whole number under each, redacted 20,000 times,
+each time by a redactor that remembers nothing and then once more. The median for each key in nanoseconds, the same in three runs to within 2% for a first use. Apple M4, 1 January 2027, load average 16 to 17, OPcache on and its JIT compiler off.
+
+| Names | First use, PHP 8.3.38 | First use, PHP 8.4.29 | Remembered, both |
+| --- | --- | --- | --- |
+| The 14 of 0.2.2 | 810 | 770 | 96 to 103 |
+| With those that count as words of a key | 1,185 | 1,200 | 96 to 103 |
+
+So a request whose log lines have 50 different keys takes about 0.02 ms longer, however often it uses them. The benchmark above cannot show this, because its log lines all have the same keys.
+
 ## Where the time in the request went
 
 This was before the encoding moved to the write. Counted in processor instructions with PHP 8.3, which the load does not disturb, and so only roughly the same as time,

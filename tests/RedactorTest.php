@@ -37,7 +37,12 @@ it('knows the default names', function (string $name): void {
     'credential', 'credentials', 'bearer', 'bearer_value', '_csrf', 'csrfValue',
     'pass', 'PASS', 'db_pass', 'smtp-pass', 'dbPass', 'user.pass',
     'otp', 'OTP', 'otp_code', 'user_otp', 'otpCode', 'userOtp',
+    'pass1', 'dbPass2', 'pass_hash', 'passHash', 'DBPass', 'DBPASS', 'dbpass',
+    'OTPCode', 'SMSOtp', 'totp', 'totp_secret_id', 'totpCode', 'userTotp', 'TOTP',
     'session', 'Session', 'shop_session', 'session_id', 'session-id', 'sessionId', 'userSession',
+    'session_key', 'sessionKey', 'PHPSESSID', 'sessid',
+    'user_ssn', 'userSsn', 'userSSN', 'SSN', 'ssn_last4', 'ssnNumber', 'userssn', 'ssnlast4',
+    'cardNumber', 'credit_card', 'creditcardnumber',
 ]);
 
 it('keeps ordinary names that only look like secret ones', function (string $name): void {
@@ -46,6 +51,9 @@ it('keeps ordinary names that only look like secret ones', function (string $nam
     'passed', 'passenger', 'passport', 'bypass', 'compass', 'pass_rate', 'passCount', 'tests_passed',
     'footprint', 'spotPrice', 'hotplug', 'options',
     'sessions', 'session_count', 'session_duration', 'possession', 'sessionType',
+    'BYPASS', 'COMPASS', 'pass_count', 'pass1_rate', 'passable', 'session_keys',
+    'laptop', 'autotopup', 'desktopCode',
+    'classname', 'className', 'ClassName', 'class_name', 'businessName', 'processNumber', 'accessNotes', 'CLASSNAME',
     'accessed_at', 'private', 'key', 'cwd',
 ]);
 
