@@ -37,9 +37,10 @@ runs, so that it records too: queue workers with `php artisan queue:restart`, an
 The worker creates the spool and prints nothing while all is well. The first time, it downloads the program [laradar-watcher](#the-program-behind-the-worker).
 
 **If this host reaches Laradar only through an HTTP proxy,** set `LARADAR_PROXY=http://host:port` in `.env`, or
-`http://user:password@host:port`. Special characters in the password are percent-encoded, such as `%40` for `@`. `HTTPS_PROXY` and the other
-usual variables are ignored. After a change, run `php artisan optimize` again if you cache the configuration, and restart the worker. The
-download of laradar-watcher does not use the proxy: where GitHub cannot be reached, set [`LARADAR_WATCHER_BINARY`](#the-program-behind-the-worker).
+`http://user:password@host:port`. Special characters in the password are percent-encoded, such as `%40` for `@`. laradar-watcher ignores
+`HTTPS_PROXY` and the other usual variables. After a change, run `php artisan optimize` again if you cache the configuration, and restart the
+worker. The download of laradar-watcher does not use `LARADAR_PROXY`, but follows `HTTPS_PROXY`. Where GitHub cannot be reached, set
+[`LARADAR_WATCHER_BINARY`](#the-program-behind-the-worker).
 
 ### Check it
 
