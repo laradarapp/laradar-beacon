@@ -30,6 +30,9 @@ final class SpoolUsage
 
     private const int SECONDS_BETWEEN_CHECKS = 60;
 
+    /** More than any word in the usage file takes. */
+    private const int MAX_WORD_BYTES = 16;
+
     /**
      * Reading the size of every file in a large spool takes over a second on macOS. Beyond this many
      * files, one in SAMPLE_EVERY is read and counted that many times.
@@ -70,7 +73,7 @@ final class SpoolUsage
      */
     public function reached(): ?string
     {
-        $word = $this->unshared ?? trim((string) @file_get_contents("{$this->path}/usage"));
+        $word = $this->unshared ?? $this->shared();
 
         return in_array($word, [self::FILES, self::BYTES], true) ? $word : null;
     }
@@ -121,6 +124,19 @@ final class SpoolUsage
         if (! $shared) {
             throw new RuntimeException("Could not replace the usage file in {$this->path}.");
         }
+    }
+
+    /**
+     * What the usage file says. Reading a pipe in its place would wait for somebody to write to it, and a link may lead
+     * to one or to a file of any size.
+     */
+    private function shared(): string
+    {
+        $file = "{$this->path}/usage";
+
+        return is_file($file) && ! is_link($file)
+            ? trim((string) @file_get_contents($file, length: self::MAX_WORD_BYTES))
+            : '';
     }
 
     /**

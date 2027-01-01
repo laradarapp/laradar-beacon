@@ -54,6 +54,23 @@ it('reads anything but a limit as no limit', function (?string $content): void {
     expect((new SpoolUsage($this->spool, 1, 1))->reached())->toBeNull();
 })->with(['missing' => null, 'empty' => '', 'ok' => "ok\n", 'unknown' => "inodes\n"]);
 
+it('reads nothing but a file, and replaces what was in its place', function (string $kind): void {
+    $usage = "{$this->spool}/usage";
+    file_put_contents("{$this->directory}/outside", "files\n");
+    // Reading a pipe would never end.
+    $kind === 'a pipe' ? posix_mkfifo($usage, 0o600) : symlink("{$this->directory}/outside", $usage);
+    fillSpool("{$this->spool}/ready", files: 1, bytes: 1);
+
+    expect((new SpoolUsage($this->spool, 1, 1))->reached())->toBeNull();
+
+    Fakes::$time = time() + 120;
+    (new SpoolUsage($this->spool, 1, PHP_INT_MAX))->measure();
+
+    expect(is_file($usage) && ! is_link($usage))->toBeTrue()
+        ->and(file_get_contents($usage))->toBe("files\n")
+        ->and(file_get_contents("{$this->directory}/outside"))->toBe("files\n");
+})->with(['a pipe', 'a link']);
+
 it('measures again after a minute', function (int $age, bool $measured): void {
     Fakes::$time = 1798539300;
     fillSpool("{$this->spool}/ready", files: 1, bytes: 1);
