@@ -12,7 +12,7 @@ use function strlen;
 final class SpoolFile
 {
     /**
-     * The watcher and the application's other users must be able to read every file, whatever the umask.
+     * The watcher and the application's other users must be able to read every file, and nobody else, whatever the umask.
      */
     private const int MODE = 0o640;
 
@@ -25,18 +25,29 @@ final class SpoolFile
     }
 
     /**
-     * Write a complete temporary file, or leave nothing behind.
+     * Write a complete new file, or leave nothing behind. It gets its mode while it is still empty.
+     *
+     * Changing the umask instead would change it for every thread of the process, and so for files of the application.
      */
     public static function create(string $temporary, string $content): bool
     {
-        $created = @file_put_contents($temporary, $content) === strlen($content)
-            && @chmod($temporary, self::MODE);
+        // Fails when there is anything at that path. Only a link that leads nowhere is followed, so the name must not be
+        // one that another user can guess.
+        $file = @fopen($temporary, 'xb');
 
-        if (! $created) {
-            @unlink($temporary);
+        if ($file === false) {
+            return false;
         }
 
-        return $created;
+        $created = @chmod($temporary, self::MODE) && @fwrite($file, $content) === strlen($content);
+
+        if (! @fclose($file) || ! $created) {
+            @unlink($temporary);
+
+            return false;
+        }
+
+        return true;
     }
 
     /**

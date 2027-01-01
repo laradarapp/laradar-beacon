@@ -19,9 +19,14 @@ use function function_exists;
 final readonly class SpoolWriter
 {
     /**
-     * The web, queue and watcher users share these directories through a common group.
+     * The web, queue and watcher users share these directories through a common group. Nobody else may look into them.
      */
-    private const int DIRECTORY_MODE = 0o2775;
+    private const int DIRECTORY_MODE = 0o2770;
+
+    /** What a mode allows users outside the group, and the part of it that lets them write. */
+    private const int OTHERS = 0o007;
+
+    private const int OTHERS_WRITE = 0o002;
 
     private const int MIN_FREE_BYTES = 1024 ** 3;
 
@@ -66,12 +71,36 @@ final readonly class SpoolWriter
     {
         $this->ensureDirectory($this->path);
 
-        if (! is_file("{$this->path}/.gitignore")) {
-            @file_put_contents("{$this->path}/.gitignore", "*\n");
+        // A link is never followed, and anything else in its place stays as it is.
+        if (! is_file("{$this->path}/.gitignore") && ! is_link("{$this->path}/.gitignore")) {
+            SpoolFile::create("{$this->path}/.gitignore", "*\n");
         }
 
         $this->ensureDirectory("{$this->path}/tmp");
         $this->ensureDirectory("{$this->path}/ready");
+    }
+
+    /**
+     * Take from users outside the group what older versions let them do in the directories of the spool.
+     *
+     * Only the owner of a directory can, and a failure is no reason to stop. Where others can even write, the application
+     * may rely on it, and would lose its records without it.
+     */
+    public function close(): void
+    {
+        foreach ([$this->path, "{$this->path}/tmp", "{$this->path}/ready", "{$this->path}/batches"] as $directory) {
+            clearstatcache(true, $directory);
+
+            if (is_link($directory) || ! is_dir($directory)) {
+                continue;
+            }
+
+            $mode = (int) @fileperms($directory) & 0o7777;
+
+            if (($mode & self::OTHERS) !== 0 && ($mode & self::OTHERS_WRITE) === 0) {
+                @chmod($directory, $mode & ~self::OTHERS);
+            }
+        }
     }
 
     /**

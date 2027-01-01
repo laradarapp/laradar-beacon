@@ -66,11 +66,16 @@ final class WatchCommand extends Command
             $path = $binary->path(config('laradar-beacon.watcher_binary'));
 
             // The watcher only waits for the spool. Before the first record there is none yet.
-            (new SpoolWriter($environment['LARADAR_SPOOL'], new SpoolUsage(
+            $spool = new SpoolWriter($environment['LARADAR_SPOOL'], new SpoolUsage(
                 $environment['LARADAR_SPOOL'],
                 SpoolUsage::DEFAULT_MAX_FILES,
                 SpoolUsage::DEFAULT_MAX_BYTES,
-            )))->prepare();
+            ));
+            $spool->prepare();
+
+            if (! $this->option('check')) {
+                $spool->close();
+            }
         } catch (RuntimeException $problem) {
             $this->error($problem->getMessage());
 

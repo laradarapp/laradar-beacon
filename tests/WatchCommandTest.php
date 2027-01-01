@@ -265,9 +265,26 @@ it('creates the spool before the watcher looks for it', function (array $argumen
     expect(explode("\n", trim(printed($result))))->toBe(['.gitignore', 'ready', 'tmp']);
 
     foreach (['', '/ready', '/tmp'] as $directory) {
-        expect(fileperms($spool.$directory) & 0o777)->toBe(0o775);
+        expect(fileperms($spool.$directory) & 0o777)->toBe(0o770);
     }
 })->with(['the worker' => [[]], 'a check' => [['--check']]]);
+
+it('closes an existing spool to other users, unless it only checks', function (array $arguments, int $mode): void {
+    fakeWatcher($this->directory, '');
+    $spool = "{$this->base}/storage/laradar";
+
+    foreach (['', '/ready', '/tmp', '/batches'] as $directory) {
+        mkdir($spool.$directory);
+        chmod($spool.$directory, 0o775);
+    }
+
+    watch($this->base, $arguments)->wait()->throw();
+    clearstatcache();
+
+    foreach (['', '/ready', '/tmp', '/batches'] as $directory) {
+        expect(fileperms($spool.$directory) & 0o777)->toBe($mode);
+    }
+})->with(['the worker' => [[], 0o770], 'a check' => [['--check'], 0o775]]);
 
 it('says so when it cannot create the spool', function (): void {
     fakeWatcher($this->directory, '');

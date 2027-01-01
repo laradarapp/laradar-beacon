@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\Process;
+use Laradar\Beacon\SpoolFile;
 use Laradar\Beacon\SpoolUsage;
 use Laradar\Beacon\SpoolWriter;
 use Laradar\Beacon\Tests\ShortWriteStream;
@@ -37,7 +38,7 @@ it('keeps the spool out of git', function (): void {
     expect(trim(file_get_contents("{$this->directory}/spool/.gitignore")))->toBe('*');
 });
 
-it('makes every directory group-writable and setgid whatever the umask', function (): void {
+it('makes every directory for its group alone, writable and setgid, whatever the umask', function (): void {
     $umask = umask(0o022);
 
     try {
@@ -47,7 +48,7 @@ it('makes every directory group-writable and setgid whatever the umask', functio
     }
 
     foreach (['spool', 'spool/tmp', 'spool/ready'] as $directory) {
-        expect(fileperms("{$this->directory}/{$directory}") & 0o7777)->toBe(0o2775);
+        expect(fileperms("{$this->directory}/{$directory}") & 0o7777)->toBe(0o2770);
     }
 });
 
@@ -62,6 +63,69 @@ it('makes every chunk readable by the group whatever the umask', function (int $
 
     expect(fileperms(glob("{$this->directory}/spool/ready/*")[0]) & 0o7777)->toBe(0o640);
 })->with(['usual' => 0o022, 'strict' => 0o077]);
+
+it('gives a file its mode before there is anything in it', function (): void {
+    mkdir("{$this->directory}/tmp");
+    mkdir("{$this->directory}/ready");
+    $umask = umask(0);
+    stream_wrapper_register(ShortWriteStream::SCHEME, ShortWriteStream::class);
+
+    try {
+        // This stream refuses chmod(), so nothing may have been written to it.
+        ShortWriteStream::$written = 0;
+        SpoolFile::create(ShortWriteStream::SCHEME."://{$this->directory}/tmp/file", "{}\n");
+    } finally {
+        stream_wrapper_unregister(ShortWriteStream::SCHEME);
+        umask($umask);
+    }
+
+    expect(ShortWriteStream::$written)->toBe(0);
+});
+
+it('writes nothing through what is already at the path of a new file', function (): void {
+    mkdir("{$this->directory}/spool");
+    symlink("{$this->directory}/outside", "{$this->directory}/spool/.gitignore");
+    touch("{$this->directory}/file");
+
+    spoolWriter("{$this->directory}/spool")->write("{}\n");
+
+    expect("{$this->directory}/outside")->not->toBeFile()
+        ->and(glob("{$this->directory}/spool/ready/*"))->toHaveCount(1)
+        ->and(SpoolFile::create("{$this->directory}/file", 'content'))->toBeFalse()
+        ->and(file_get_contents("{$this->directory}/file"))->toBe('');
+});
+
+it('takes from other users what an older version let them do', function (): void {
+    $spool = "{$this->directory}/spool";
+    $writer = spoolWriter($spool);
+    $writer->prepare();
+    mkdir("{$spool}/batches");
+    $modes = ['' => 0o775, '/tmp' => 0o755, '/ready' => 0o777, '/batches' => 0o770];
+
+    foreach ($modes as $directory => $mode) {
+        chmod($spool.$directory, $mode);
+    }
+
+    $writer->close();
+    clearstatcache();
+
+    // Where everybody can write, the application may rely on it.
+    expect(array_map(fn (string $directory): int => fileperms($spool.$directory) & 0o777, array_keys($modes)))
+        ->toBe([0o770, 0o750, 0o777, 0o770]);
+});
+
+it('does not change what a link in the spool leads to', function (): void {
+    $writer = spoolWriter("{$this->directory}/spool");
+    $writer->prepare();
+    mkdir("{$this->directory}/other");
+    chmod("{$this->directory}/other", 0o755);
+    symlink("{$this->directory}/other", "{$this->directory}/spool/batches");
+
+    $writer->close();
+    clearstatcache();
+
+    expect(fileperms("{$this->directory}/other") & 0o777)->toBe(0o755);
+});
 
 it('leaves nothing behind when the mode of a chunk cannot be set', function (): void {
     mkdir("{$this->directory}/tmp");

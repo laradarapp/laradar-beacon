@@ -16,6 +16,9 @@ final class ShortWriteStream
     /** @var resource|null */
     public $context;
 
+    /** How many bytes all streams were given. */
+    public static int $written = 0;
+
     /** @var resource */
     private $handle;
 
@@ -36,6 +39,7 @@ final class ShortWriteStream
 
     public function stream_write(string $data): int
     {
+        self::$written += strlen($data);
         $data = substr($data, 0, $this->remaining);
         $this->remaining -= strlen($data);
 

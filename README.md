@@ -166,7 +166,7 @@ the service of the watcher uses as well. In the directory of the application, wi
 
 ```bash
 sudo usermod --append --groups www-data deploy
-sudo install --directory --group=www-data --mode=2775 storage/laradar
+sudo install --directory --group=www-data --mode=2770 storage/laradar
 ```
 
 **For laradar-watcher as a service of its own,** once it is installed, which creates its user, add that one too:
@@ -177,11 +177,24 @@ sudo usermod --append --groups www-data laradar-watcher
 
 - Restart PHP, the queue workers and `laradar:watch` or the watcher afterwards: a process learns its groups when it starts. **If you are logged in as `deploy` yourself, log out and in
   again** before the next `php artisan`. Otherwise that command cannot write to the spool, and says so in the application's log.
-- The `2` in `2775` makes everything inside belong to the same group. The package sets the modes of what it creates itself, whatever the umask.
+- The `2` in `2770` makes everything inside belong to the same group, and the `0` at its end keeps all other users of the machine out. The package
+  sets the modes of what it creates itself, whatever the umask.
+- **Everybody in that group can read, add and delete what was recorded.** Have nobody in it who does not run the application.
 - All of these users must also be able to enter the directories above `storage/laradar`.
 - `php artisan laradar:watch --check`, typed as the user of the worker, tells you whether it can use the spool, once the application has written to it.
 
 ### Limits
+**A spool that was made by version 0.2.2 or older** lets other users of the machine see what is in it, and read the
+batches that laradar-watcher has made and not sent yet. From the next version on, `laradar:watch` takes that from the directories of the spool when it starts, where they belong to its own user. It may not change those of another
+user. Then, and where laradar-watcher runs as a service of its own, type this once in the directory of the application:
+
+```bash
+sudo find storage/laradar -type d -exec chmod 2770 {} +
+```
+
+Every user that writes to the spool has to be in its group by then. If yours has worked without that until now, because everybody may write to these
+directories (`777`), create the group first, as above. `laradar:watch` does not change such directories.
+
 
 Only `laradar:watch` takes files away. While it does not run, the spool grows until it reaches a limit:
 
