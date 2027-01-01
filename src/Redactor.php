@@ -46,16 +46,16 @@ final class Redactor
         'credential', 'bearer', 'csrf',
     ];
 
-    /** Where a word of a name begins and ends: beside anything but a letter, or where capitals divide the words. */
-    private const string WORD_START = '(?:(?<!\p{L})|(?-i:(?<=\p{Ll})(?=\p{Lu})))';
-
-    private const string WORD_END = '(?:(?!\p{L})|(?-i:(?<=\p{Ll})(?=\p{Lu})))';
-
     /**
      * Names that are part of ordinary ones, such as `passenger`, `footprint` and `session_count`. So `pass` counts as the
-     * last word of a name only, `session` as the last one or before `id`, and `otp` as any word.
+     * last word of a name only, `session` as the last one or before `id`, and `otp` as any word. A word begins and ends
+     * beside anything but a letter, or where capitals divide the words.
+     *
+     * Each one looks back only after its own letters. Looking back first would double the time that every name takes.
      */
-    private const string SECRET_WORDS = self::WORD_START.'(?:pass\z|session(?:[_-]?id)?\z|otp'.self::WORD_END.')';
+    private const string SECRET_WORDS = 'pass\z(?:(?<!\p{L}(?s:.{4}))|(?-i:(?<=\p{Ll}\p{Lu}(?s:.{3}))))'
+        .'|session(?:(?<!\p{L}(?s:.{7}))|(?-i:(?<=\p{Ll}\p{Lu}(?s:.{6}))))(?:[_-]?id)?\z'
+        .'|otp(?:(?<!\p{L}(?s:.{3}))|(?-i:(?<=\p{Ll}\p{Lu}(?s:.{2}))))(?:(?!\p{L})|(?-i:(?<=\p{Ll})(?=\p{Lu})))';
 
     /** A context that is copied counts at most this many bytes, with so many for each value besides its text. */
     private const int MAX_COPIED_BYTES = 512;
