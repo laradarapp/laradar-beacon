@@ -47,6 +47,12 @@ certificate of that authority. It is trusted in addition to the public ones. The
 a change, also of the file itself, restart the worker, and after one in `.env` run `php artisan optimize` before that if you cache the
 configuration. **The download of laradar-watcher does not use this file,** but the certificates of the system.
 
+- **If Laradar's own web server made that authority,** because its name is known only in your network, the guide of Laradar says where the file comes from:
+  [A name in your own network](https://github.com/laradarapp/laradar/blob/dev/GUIDE.md#a-name-in-your-own-network).
+- The file holds the certificate **of the authority**, not that of the server.
+- A `.cer` or `.crt` file may be in DER form, which is not PEM. The README of laradar-watcher has
+  [the command that converts it](https://github.com/laradarapp/laradar-watcher#before-you-install-it).
+
 ### Check it
 
 ```bash
@@ -301,6 +307,12 @@ After a commit that changes only `src/WatcherRelease.php` or documents, the seco
 
 A version with a suffix, such as `v0.1.0-rc.1`, is a trial that Composer installs only when it is asked for by name. Use one to install the package in a new
 application, on macOS and on Linux: `php artisan laradar:watch --check` without `LARADAR_WATCHER_BINARY` has to download the program and run it.
+Before Packagist lists the trial, Composer can take it from the repository itself:
+
+```bash
+composer config repositories.beacon vcs https://github.com/laradarapp/laradar-beacon
+composer require laradarapp/laradar-beacon:0.1.0-rc.1
+```
 
 **A tag is never moved.** Whoever installed it would keep the old code under the same version. A fault gets a new version.
 
