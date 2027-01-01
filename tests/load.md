@@ -23,7 +23,45 @@ percentile, which `php tests/benchmark.php p99` measures in one process.
 
 ## Figures on Linux
 
-This is what the budget is meant for; Octane figures are owed. Commit `908bd14`, which records what ran each event, the attempt, the server and stack traces. A Debian 13 server (x86_64) with 4 shared vCPUs and ext4, Apache 2.4.72,
+This is what the budget is meant for; Octane figures are owed. Commit `d24a39b`, which is 0.2.0-rc.1. A Debian 13 server (x86_64) with 4 shared vCPUs and ext4, Apache 2.4.72,
+1 January 2027. The script ran as it stands, once with each PHP version, one after the other. The load generator shared the machine, which did nothing else.
+
+PHP 8.3.38. Load average of the last minute 2.34 before and 8.21 after:
+
+| | Endpoint | Clients | Requests/s off → on | Fewer | p99 off → on | Requests/s of each run |
+| --- | --- | --- | --- | --- | --- | --- |
+| 12 workers | nothing | 2 | 425 → 509 | -19.8% | 9.4 → 7.4 ms | 426, 415, 428 / 510, 522, 463 |
+| 12 workers | events | 2 | 253 → 323 | -27.7% | 15.4 → 10.7 ms | 253, 250, 275 / 323, 313, 325 |
+| 12 workers | nothing | 12 | 1185 → 988 | 16.6% of 30% | 21.4 → 23.9 ms | 1171, 1186, 1191 / 979, 992, 989 |
+| 12 workers | events | 12 | 751 → 622 | 17.2% of 30% | 30.3 → 34.0 ms | 752, 748, 761 / 633, 622, 622 |
+| 12 workers, nothing written | nothing | 12 | 1185 → 1040 | 12.2% | 20.9 → 23.0 ms | 1185, 1184, 1197 / 1041, 1040, 983 |
+| 12 workers, nothing written | events | 12 | 752 → 621 | 17.4% | 30.2 → 33.9 ms | 761, 750, 753 / 636, 620, 622 |
+| 6 workers | nothing | 6 | 1131 → 969 | 14.3% | 11.1 → 12.7 ms | 1134, 1129, 1132 / 970, 971, 950 |
+| 6 workers | events | 6 | 722 → 612 | 15.1% | 16.3 → 19.2 ms | 719, 737, 722 / 613, 615, 613 |
+
+PHP 8.4.29. Load average of the last minute 5.33 before and 7.93 after:
+
+| | Endpoint | Clients | Requests/s off → on | Fewer | p99 off → on | Requests/s of each run |
+| --- | --- | --- | --- | --- | --- | --- |
+| 12 workers | nothing | 2 | 447 → 514 | -15.0% | 9.0 → 7.0 ms | 447, 428, 450 / 514, 513, 516 |
+| 12 workers | events | 2 | 264 → 326 | -23.3% | 14.4 → 13.5 ms | 271, 262, 265 / 327, 333, 307 |
+| 12 workers | nothing | 12 | 1189 → 991 | 16.6% of 30% | 21.5 → 23.8 ms | 1203, 1189, 1189 / 995, 977, 992 |
+| 12 workers | events | 12 | 754 → 629 | 16.5% of 30% | 30.7 → 33.6 ms | 755, 752, 771 / 617, 630, 630 |
+| 12 workers, nothing written | nothing | 12 | 1200 → 1042 | 13.2% | 20.9 → 23.0 ms | 1197, 1211, 1200 / 1060, 1042, 983 |
+| 12 workers, nothing written | events | 12 | 758 → 631 | 16.7% | 30.3 → 33.8 ms | 755, 776, 758 / 632, 626, 634 |
+| 6 workers | nothing | 6 | 1131 → 971 | 14.1% | 11.2 → 12.7 ms | 1141, 1128, 1132 / 950, 972, 975 |
+| 6 workers | events | 6 | 741 → 617 | 16.7% | 15.9 → 18.7 ms | 742, 728, 743 / 619, 618, 612 |
+
+**With 12 clients it is within budget:** 16.5 to 17.2% fewer requests, of 30%.
+
+**With 2 clients there is still no usable figure.** 15 to 28% *more* requests came through with the package than without, as before. The package cannot make requests faster, so this
+does not show that the budget of 15% is met.
+
+The 99th percentile added after the response, and the benchmark of the same commit on the same day, are in `benchmark.md`.
+
+### When callers and stack traces were added
+
+Commit `908bd14`, which records what ran each event, the attempt, the server and stack traces. A Debian 13 server (x86_64) with 4 shared vCPUs and ext4, Apache 2.4.72,
 31 December 2026. The script ran as it stands, once with each PHP version, one after the other. The load generator shared the machine, which did nothing else.
 
 PHP 8.3.38. Load average of the last minute 2.77 before and 8.21 after:
