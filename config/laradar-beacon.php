@@ -20,6 +20,12 @@ return [
     'token' => env('LARADAR_TOKEN'),
 
     /*
+     * The HTTP proxy through which this host reaches the Laradar server, for the same command. Without it, the
+     * connection is direct. It may hold a password.
+     */
+    'proxy' => env('LARADAR_PROXY'),
+
+    /*
      * The full path of a laradar-watcher that you installed yourself. Without it, the command downloads one.
      */
     'watcher_binary' => env('LARADAR_WATCHER_BINARY'),

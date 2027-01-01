@@ -36,6 +36,11 @@ runs, so that it records too: queue workers with `php artisan queue:restart`, an
 
 The worker creates the spool and prints nothing while all is well. The first time, it downloads the program [laradar-watcher](#the-program-behind-the-worker).
 
+**If this host reaches Laradar only through an HTTP proxy,** set `LARADAR_PROXY=http://host:port` in `.env`, or
+`http://user:password@host:port`. Special characters in the password are percent-encoded, such as `%40` for `@`. `HTTPS_PROXY` and the other
+usual variables are ignored. After a change, run `php artisan optimize` again if you cache the configuration, and restart the worker. The
+download of laradar-watcher does not use the proxy: where GitHub cannot be reached, set [`LARADAR_WATCHER_BINARY`](#the-program-behind-the-worker).
+
 ### Check it
 
 ```bash
@@ -229,8 +234,8 @@ the username or email address are recorded, unless `LARADAR_IGNORE` contains `us
 
 ## The program behind the worker
 
-`php artisan laradar:watch` starts laradar-watcher, a small program without dependencies, and gives it `LARADAR_URL`, `LARADAR_TOKEN` and the
-directory of the spool. The token is never printed, logged or put on a command line.
+`php artisan laradar:watch` starts laradar-watcher, a small program without dependencies, and gives it `LARADAR_URL`, `LARADAR_TOKEN`,
+`LARADAR_PROXY` if it is set, and the directory of the spool. The token and the password of the proxy are never printed, logged or put on a command line.
 
 - There is one for Linux (x86_64 and arm64) and for macOS (arm64). It is downloaded once for each version from the
   [releases of laradar-watcher](https://github.com/laradarapp/laradar-watcher/releases) to `storage/app/laradar-watcher`, and

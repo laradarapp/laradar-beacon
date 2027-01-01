@@ -15,7 +15,7 @@ use function is_string;
 /**
  * Runs laradar-watcher as the user of the application, with the settings of the application.
  *
- * The three settings reach it as environment variables alone. The command line of a process can be read by every user
+ * The settings reach it as environment variables alone. The command line of a process can be read by every user
  * of the machine. It gets no other variables, because those of the application may hold more secrets.
  */
 #[AsCommand(name: 'laradar:watch', description: 'Send what was recorded to Laradar, until stopped')]
@@ -48,6 +48,13 @@ final class WatchCommand extends Command
                 'LARADAR_TOKEN' => $this->setting('token'),
                 'LARADAR_SPOOL' => config('laradar-beacon.spool'),
             ];
+
+            // Optional, and missing in a configuration that was cached before an update. The watcher judges the value.
+            $proxy = (string) config('laradar-beacon.proxy');
+
+            if ($proxy !== '') {
+                $environment['LARADAR_PROXY'] = $proxy;
+            }
 
             $path = $binary->path(config('laradar-beacon.watcher_binary'));
 
