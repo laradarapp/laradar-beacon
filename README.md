@@ -185,7 +185,7 @@ sudo usermod --append --groups www-data laradar-watcher
 - `php artisan laradar:watch --check`, typed as the user of the worker, tells you whether it can use the spool, once the application has written to it.
 
 **A spool that was made by version 0.2.2 or older** lets other users of the machine see what is in it, and read the batches that laradar-watcher has made and
-not sent yet. From the next version on, `laradar:watch` takes that from the directories of the spool when it starts, where they belong to its own user. Once
+not sent yet. From 0.2.3 on, `laradar:watch` takes that from the directories of the spool when it starts, where they belong to its own user. Once
 `storage/laradar` itself is closed, nobody else reaches what is inside. laradar-watcher does the same from 0.2.2 on. An older one makes `batches` readable
 to others each time it starts, which matters only while `storage/laradar` is open.
 
