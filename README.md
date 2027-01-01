@@ -60,7 +60,8 @@ php artisan laradar:watch --check
 ```
 
 It tests the address, the token and the spool, and may run beside the worker. Every line has to begin with `ok:`. If one
-begins with `failed:`, it ends with another status than 0. Both the check and the worker also say so when recording is off.
+begins with `failed:`, it ends with another status than 0. A line that begins with `warning:` is advice: the address in `LARADAR_URL`
+begins with `http://`, for example, so that the token crosses the network unprotected. Both the check and the worker also say so when recording is off.
 
 ### Keep it running
 
@@ -183,7 +184,6 @@ sudo usermod --append --groups www-data laradar-watcher
 - All of these users must also be able to enter the directories above `storage/laradar`.
 - `php artisan laradar:watch --check`, typed as the user of the worker, tells you whether it can use the spool, once the application has written to it.
 
-### Limits
 **A spool that was made by version 0.2.2 or older** lets other users of the machine see what is in it, and read the
 batches that laradar-watcher has made and not sent yet. From the next version on, `laradar:watch` takes that from the directories of the spool when it starts, where they belong to its own user. It may not change those of another
 user. Then, and where laradar-watcher runs as a service of its own, type this once in the directory of the application:
@@ -195,6 +195,7 @@ sudo find storage/laradar -type d -exec chmod 2770 {} +
 Every user that writes to the spool has to be in its group by then. If yours has worked without that until now, because everybody may write to these
 directories (`777`), create the group first, as above. `laradar:watch` does not change such directories.
 
+### Limits
 
 Only `laradar:watch` takes files away. While it does not run, the spool grows until it reaches a limit:
 
@@ -239,7 +240,8 @@ Recording is on when `LARADAR_TOKEN` is set, unless `LARADAR_ENABLED` says other
 - An exception is recorded with its stack trace: the file, line, class and function of at most 50 calls, with files relative to the application.
 - Jobs of a batch (`Bus::batch()`) on the database queue count as attempts but not as queued, because Laravel does not announce that they are queued.
 - Work that a console command dispatches after the response, such as with `dispatchAfterResponse()`, starts a new trace.
-- Free text is not redacted: a password written into the *message* of a log line is recorded. With Laravel's `log` mailer, the application itself writes the address and subject of each mail into a log line, which is recorded as written.
+- Free text is not redacted: a password written into the *message* of a log line is recorded, and so is JSON that is logged as text. Full URLs in it lose their path and query string, but a relative one, such as `/reset?token=…`, is recorded with all of it. With Laravel's `log` mailer, the application itself writes the address and subject of each mail into a log line, which is recorded as written.
+- Cache keys are recorded as they are. Laravel's rate limiter uses the cache, and the usual limit on logins has the address that was typed and the IP address of the visitor in its key. `LARADAR_IGNORE=cache_event` keeps all cache events out.
 - The values in a failed query are removed from the messages that Laravel and the database drivers of PHP write. Driver messages that the application copies in another form, such as only a part of one, cannot all be recognised.
 - A request, job, command or task that the application ends with `exit`, `die` or `dd()` leaves no records, except those already written while it ran. That happens every 500 records or 1 MB, and when a record is added more than five seconds after the first one that waits.
 - Log lines below the application's own `LOG_LEVEL` are not recorded, whatever `LARADAR_LOG_LEVEL` says.
@@ -267,6 +269,8 @@ the username or email address are recorded, unless `LARADAR_IGNORE` contains `us
   is run only if its SHA-256 checksum is the one that this package holds. The user of the worker must be able to write there.
 - **To use a program that you installed yourself,** set `LARADAR_WATCHER_BINARY` to its full path. Nothing is downloaded then. That is the way for a
   host without access to the internet, for a `storage` from which nothing may be run, and for an image that should hold everything.
+- **Whoever can write to `storage/app` can replace the program** in the moment between that check and its start, and it is then run as the user of the worker, with the
+  token. Usually that is only the user of the application. If other users of the machine may write there, set `LARADAR_WATCHER_BINARY` to a program that belongs to root.
 - What its messages mean stands in the [README of laradar-watcher](https://github.com/laradarapp/laradar-watcher#readme).
 - The worker is not recorded as a command.
 
