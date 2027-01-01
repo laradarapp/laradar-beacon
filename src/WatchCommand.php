@@ -10,6 +10,7 @@ use Symfony\Component\Console\Attribute\AsCommand;
 
 use function function_exists;
 use function is_resource;
+use function is_scalar;
 use function is_string;
 
 /**
@@ -50,10 +51,14 @@ final class WatchCommand extends Command
             ];
 
             // Optional, and missing in a configuration that was cached before an update. The watcher judges the value.
-            $proxy = (string) config('laradar-beacon.proxy');
+            $proxy = config('laradar-beacon.proxy');
 
-            if ($proxy !== '') {
-                $environment['LARADAR_PROXY'] = $proxy;
+            if ($proxy !== null && ! is_scalar($proxy)) {
+                throw new RuntimeException('LARADAR_PROXY is not text. Correct "proxy" in the published configuration file, and if the configuration is cached, run "php artisan optimize" again.');
+            }
+
+            if ((string) $proxy !== '') {
+                $environment['LARADAR_PROXY'] = (string) $proxy;
             }
 
             $path = $binary->path(config('laradar-beacon.watcher_binary'));

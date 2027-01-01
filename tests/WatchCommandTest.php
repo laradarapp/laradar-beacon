@@ -136,6 +136,19 @@ it('gives the watcher no proxy when none is set', function (string|false $proxy)
         ->not->toContain(WATCH_PROXY);
 })->with(['not set' => false, 'empty' => '']);
 
+it('says when the proxy is not text', function (): void {
+    fakeWatcher($this->directory, '');
+    mkdir("{$this->base}/config");
+    file_put_contents("{$this->base}/config/laradar-beacon.php", "<?php return ['proxy' => ['".WATCH_PROXY."']];");
+
+    $result = watch($this->base)->wait();
+
+    expect($result->exitCode())->toBe(1)
+        ->and(printed($result))->toStartWith('LARADAR_PROXY is not text.')->not->toContain('p%40ss')
+        ->and(substr_count(printed($result), "\n"))->toBe(1)
+        ->and("{$this->directory}/pid")->not->toBeFile();
+});
+
 it('replaces the process, so that a signal reaches the watcher itself', function (): void {
     fakeWatcher($this->directory, 'trap "exit 0" TERM; while :; do sleep 0.1; done');
 
