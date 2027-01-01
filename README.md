@@ -114,6 +114,13 @@ sudo supervisorctl restart laradar # or however you run laradar:watch
 ```
 
 **Do not leave out the second line.** A configuration that was cached before the update lacks the settings that the update brought.
+
+**A version whose second number is higher needs its own command.** While the first number is 0, Composer keeps an app on the second one that it
+was installed with: `composer update` moves it from 0.1.0 to 0.1.1, and never to 0.2.0. For that, name the version in place of the first line:
+
+```bash
+composer require laradarapp/laradar-beacon:^0.2
+```
 Until it is cached again, the package uses their defaults and passes over what `.env` says about them.
 
 **Restart `laradar:watch` after a changed `.env` and after every deploy too.** It reads its settings once, when it starts. A cached
@@ -265,7 +272,8 @@ Download `SHA256SUMS` once more and compare it with these lines.
 On the commit to be released, in this order:
 
 1. `composer pre-commit` with PHP 8.3, and again with PHP 8.4.
-2. `composer benchmark` with both. The figures go into [tests/benchmark.md](tests/benchmark.md).
+2. `composer benchmark` with both. The figures go into [tests/benchmark.md](tests/benchmark.md). A `composer` that a system installed may start its
+   own PHP whatever `php` is first in the path: start it as `php8.3 "$(command -v composer)" benchmark`.
 3. `bash tests/load.sh "<path of php-fpm>"` on a machine that does nothing else, for both. The figures go into [tests/load.md](tests/load.md),
    with the machine. Neither budget is raised to fit a result.
 4. `bash tests/EndToEnd/run.sh` in the repository of the server, with the commits of the server and the watcher that this release is meant to work with. **It must pass.**
@@ -276,6 +284,7 @@ On the commit to be released, in this order:
    git tag -a v0.1.0 -m 'laradar-beacon 0.1.0'
    git push origin v0.1.0
    ```
+7. Press *Update* on the package's page on Packagist, unless its GitHub hook is set up. Until then Composer does not find the new version.
 
 After a commit that changes only `src/WatcherRelease.php` or documents, the second to fourth points need not be repeated.
 
