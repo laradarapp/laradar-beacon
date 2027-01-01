@@ -42,6 +42,11 @@ The worker creates the spool and prints nothing while all is well. The first tim
 worker. The download of laradar-watcher does not use `LARADAR_PROXY`, but follows `HTTPS_PROXY`. Where GitHub cannot be reached, set
 [`LARADAR_WATCHER_BINARY`](#the-program-behind-the-worker).
 
+**If an authority of your own signed the certificate of Laradar,** set `LARADAR_CA_FILE` in `.env` to the full path of a PEM file with the
+certificate of that authority. It is trusted in addition to the public ones. The user that runs the worker must be able to read the file. After
+a change, also of the file itself, restart the worker, and after one in `.env` run `php artisan optimize` before that if you cache the
+configuration. **The download of laradar-watcher does not use this file,** but the certificates of the system.
+
 ### Check it
 
 ```bash
@@ -236,7 +241,7 @@ the username or email address are recorded, unless `LARADAR_IGNORE` contains `us
 ## The program behind the worker
 
 `php artisan laradar:watch` starts laradar-watcher, a small program without dependencies, and gives it `LARADAR_URL`, `LARADAR_TOKEN`,
-`LARADAR_PROXY` if it is set, and the directory of the spool. The token and the password of the proxy are never printed, logged or put on a command line.
+`LARADAR_PROXY` and `LARADAR_CA_FILE` if they are set, and the directory of the spool. The token and the password of the proxy are never printed, logged or put on a command line.
 
 - There is one for Linux (x86_64 and arm64) and for macOS (arm64). It is downloaded once for each version from the
   [releases of laradar-watcher](https://github.com/laradarapp/laradar-watcher/releases) to `storage/app/laradar-watcher`, and

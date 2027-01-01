@@ -26,6 +26,12 @@ return [
     'proxy' => env('LARADAR_PROXY'),
 
     /*
+     * The full path of a PEM file with the certificate of your own authority, for the same command. It is trusted in
+     * addition to the public ones. Only needed if no public authority signed the certificate of the Laradar server.
+     */
+    'ca_file' => env('LARADAR_CA_FILE'),
+
+    /*
      * The full path of a laradar-watcher that you installed yourself. Without it, the command downloads one.
      */
     'watcher_binary' => env('LARADAR_WATCHER_BINARY'),

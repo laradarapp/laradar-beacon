@@ -10,6 +10,14 @@ const WATCH_SETTINGS = ['LARADAR_ENABLED' => false, 'LARADAR_URL' => 'https://la
 
 const WATCH_PROXY = 'http://user:p%40ss@proxy.example:3128';
 
+const WATCH_AUTHORITY = '/etc/ssl/own authority.pem';
+
+// What the watcher is given only when it is set: the variable, its key in the configuration, and a value.
+dataset('optional settings', [
+    'the proxy' => ['LARADAR_PROXY', 'proxy', WATCH_PROXY],
+    'the certificates' => ['LARADAR_CA_FILE', 'ca_file', WATCH_AUTHORITY],
+]);
+
 // The arguments of the command, those of the watcher, and the functions that PHP lacks.
 dataset('ways to run the watcher', [
     'in place of PHP' => [[], '', ''],
@@ -113,41 +121,41 @@ it('runs the watcher with the settings of the application, and nothing else of i
         ->and($environment)->not->toHaveKeys(['APP_SECRET', 'APP_ENV']);
 })->with('ways to run the watcher');
 
-it('gives the watcher the proxy in its environment alone', function (array $arguments, string $received, string $without): void {
+it('gives the watcher an optional setting in its environment alone', function (string $variable, string $key, string $value, array $arguments, string $received, string $without): void {
     fakeWatcher($this->directory, 'echo "from the watcher"');
 
-    $result = watch($this->base, $arguments, ['LARADAR_PROXY' => WATCH_PROXY], $without)->wait()->throw();
+    $result = watch($this->base, $arguments, [$variable => $value], $without)->wait()->throw();
 
-    expect(receivedEnvironment($this->directory))->toMatchArray(['LARADAR_PROXY' => WATCH_PROXY])
+    expect(receivedEnvironment($this->directory))->toMatchArray([$variable => $value])
         ->and(trim(file_get_contents("{$this->directory}/arguments")))->toBe($received)
         ->and(printed($result))->toBe("from the watcher\n");
-})->with('ways to run the watcher');
+})->with('optional settings')->with('ways to run the watcher');
 
-it('gives the watcher no proxy when none is set', function (string|false $proxy): void {
+it('gives the watcher no optional setting that is not set', function (string $variable, string $key, string $value, string|false $unset): void {
     fakeWatcher($this->directory, '');
 
     watch($this->base, environment: [
-        'LARADAR_PROXY' => $proxy, 'HTTPS_PROXY' => WATCH_PROXY, 'https_proxy' => WATCH_PROXY, 'ALL_PROXY' => WATCH_PROXY,
+        $variable => $unset, 'HTTPS_PROXY' => WATCH_PROXY, 'https_proxy' => WATCH_PROXY, 'ALL_PROXY' => WATCH_PROXY,
     ])->wait()->throw();
 
     expect(receivedEnvironment($this->directory))
         ->toHaveKey('LARADAR_URL')
-        ->not->toHaveKey('LARADAR_PROXY')
+        ->not->toHaveKey($variable)
         ->not->toContain(WATCH_PROXY);
-})->with(['not set' => false, 'empty' => '']);
+})->with('optional settings')->with(['not set' => false, 'empty' => '']);
 
-it('says when the proxy is not text', function (): void {
+it('says when an optional setting is not text', function (string $variable, string $key, string $value): void {
     fakeWatcher($this->directory, '');
     mkdir("{$this->base}/config");
-    file_put_contents("{$this->base}/config/laradar-beacon.php", "<?php return ['proxy' => ['".WATCH_PROXY."']];");
+    file_put_contents("{$this->base}/config/laradar-beacon.php", "<?php return ['{$key}' => ['{$value}']];");
 
     $result = watch($this->base)->wait();
 
     expect($result->exitCode())->toBe(1)
-        ->and(printed($result))->toStartWith('LARADAR_PROXY is not text.')->not->toContain('p%40ss')
+        ->and(printed($result))->toStartWith("{$variable} is not text. Correct \"{$key}\" in")->not->toContain($value)
         ->and(substr_count(printed($result), "\n"))->toBe(1)
         ->and("{$this->directory}/pid")->not->toBeFile();
-});
+})->with('optional settings');
 
 it('replaces the process, so that a signal reaches the watcher itself', function (): void {
     fakeWatcher($this->directory, 'trap "exit 0" TERM; while :; do sleep 0.1; done');
@@ -205,32 +213,35 @@ it('says when the program cannot be run', function (): void {
 
 it('uses the cached configuration', function (): void {
     fakeWatcher($this->directory, '');
-    cacheConfiguration($this->base, ['LARADAR_WATCHER_BINARY' => $this->binary, 'LARADAR_PROXY' => WATCH_PROXY]);
+    cacheConfiguration($this->base, [
+        'LARADAR_WATCHER_BINARY' => $this->binary, 'LARADAR_PROXY' => WATCH_PROXY, 'LARADAR_CA_FILE' => WATCH_AUTHORITY,
+    ]);
 
     watch($this->base, environment: [
-        'LARADAR_URL' => 'https://new.example', 'LARADAR_TOKEN' => 'new', 'LARADAR_WATCHER_BINARY' => '/missing', 'LARADAR_PROXY' => 'http://new.example:1',
+        'LARADAR_URL' => 'https://new.example', 'LARADAR_TOKEN' => 'new', 'LARADAR_WATCHER_BINARY' => '/missing',
+        'LARADAR_PROXY' => 'http://new.example:1', 'LARADAR_CA_FILE' => '/new.pem',
     ])->wait()->throw();
 
     expect(receivedEnvironment($this->directory))->toMatchArray([
-        'LARADAR_URL' => 'https://laradar.example', 'LARADAR_TOKEN' => 'ldr_marker', 'LARADAR_PROXY' => WATCH_PROXY,
+        'LARADAR_URL' => 'https://laradar.example', 'LARADAR_TOKEN' => 'ldr_marker', 'LARADAR_PROXY' => WATCH_PROXY, 'LARADAR_CA_FILE' => WATCH_AUTHORITY,
     ]);
 });
 
-it('runs with a configuration that was cached before there was a proxy setting', function (): void {
+it('runs with a configuration that was cached before there was an optional setting', function (string $variable, string $key, string $value): void {
     fakeWatcher($this->directory, '');
     cacheConfiguration($this->base, ['LARADAR_WATCHER_BINARY' => $this->binary]);
 
     $cache = "{$this->base}/bootstrap/cache/config.php";
     $configuration = require $cache;
-    expect($configuration['laradar-beacon'])->toHaveKey('proxy');
-    unset($configuration['laradar-beacon']['proxy']);
+    expect($configuration['laradar-beacon'])->toHaveKey($key);
+    unset($configuration['laradar-beacon'][$key]);
     file_put_contents($cache, '<?php return '.var_export($configuration, true).';');
 
-    $result = watch($this->base, environment: ['LARADAR_PROXY' => WATCH_PROXY])->wait()->throw();
+    $result = watch($this->base, environment: [$variable => $value])->wait()->throw();
 
     expect(printed($result))->toBe('')
-        ->and(receivedEnvironment($this->directory))->toHaveKey('LARADAR_URL')->not->toHaveKey('LARADAR_PROXY');
-});
+        ->and(receivedEnvironment($this->directory))->toHaveKey('LARADAR_URL')->not->toHaveKey($variable);
+})->with('optional settings');
 
 // Beside PHP, because a process that is replaced never gets to write a record, whatever the package decides.
 it('is not recorded, although commands are', function (): void {

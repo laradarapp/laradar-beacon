@@ -51,14 +51,16 @@ final class WatchCommand extends Command
             ];
 
             // Optional, and missing in a configuration that was cached before an update. The watcher judges the value.
-            $proxy = config('laradar-beacon.proxy');
+            foreach (['LARADAR_PROXY' => 'proxy', 'LARADAR_CA_FILE' => 'ca_file'] as $variable => $name) {
+                $value = config("laradar-beacon.{$name}");
 
-            if ($proxy !== null && ! is_scalar($proxy)) {
-                throw new RuntimeException('LARADAR_PROXY is not text. Correct "proxy" in the published configuration file, and if the configuration is cached, run "php artisan optimize" again.');
-            }
+                if ($value !== null && ! is_scalar($value)) {
+                    throw new RuntimeException("{$variable} is not text. Correct \"{$name}\" in the published configuration file, and if the configuration is cached, run \"php artisan optimize\" again.");
+                }
 
-            if ((string) $proxy !== '') {
-                $environment['LARADAR_PROXY'] = (string) $proxy;
+                if ((string) $value !== '') {
+                    $environment[$variable] = (string) $value;
+                }
             }
 
             $path = $binary->path(config('laradar-beacon.watcher_binary'));

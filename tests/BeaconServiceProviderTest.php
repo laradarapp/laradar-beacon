@@ -30,12 +30,13 @@ it('is enabled by exactly true', function (mixed $value): void {
     expect(Event::hasListeners(RequestHandled::class))->toBeFalse();
 })->with([null, false, 1, '1', 'yes']);
 
-it('has eighteen settings, off by default and in the storage directory', function (): void {
+it('has nineteen settings, off by default and in the storage directory', function (): void {
     expect(require __DIR__.'/../config/laradar-beacon.php')->toBe([
         'enabled' => false,
         'url' => null,
         'token' => null,
         'proxy' => null,
+        'ca_file' => null,
         'watcher_binary' => null,
         'spool' => storage_path('laradar'),
         'max_files' => 250_000,
