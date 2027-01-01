@@ -10,6 +10,8 @@ use Laradar\Beacon\Tests\Fakes;
 beforeEach(function (): void {
     $this->spool = "{$this->directory}/spool";
     Fakes::$time = strtotime('2026-12-29 12:00:10');
+    mkdir("{$this->directory}/storage/framework", recursive: true);
+    $this->app->useStoragePath("{$this->directory}/storage");
 });
 
 it('logs once a minute for every process that uses the spool', function (): void {
@@ -73,12 +75,38 @@ it('creates nothing where a planted link points', function (): void {
         (new FaultLog($this->spool))->report(spoolFault($this->spool));
 
         expect(is_link($marker))->toBeTrue()
-            ->and(file_exists("{$this->directory}/down"))->toBeFalse()
-            ->and($this->logLines())->toBe([]);
+            ->and(file_exists("{$this->directory}/down"))->toBeFalse();
     } finally {
         unlink($marker);
     }
 });
+
+it('logs once a minute although something else has the name of the marker', function (string $kind): void {
+    foreach (['202612291200', '202612291201'] as $minute) {
+        $marker = faultMarker($this->spool, $minute);
+        $kind === 'a file' ? touch($marker) : symlink($this->directory, $marker);
+
+        try {
+            (new FaultLog($this->spool))->report(spoolFault($this->spool));
+            (new FaultLog($this->spool))->report(spoolFault($this->spool));
+        } finally {
+            unlink($marker);
+        }
+
+        Fakes::$time += 60;
+    }
+
+    expect($this->logLines())->toHaveCount(2)
+        ->and(scandir("{$this->directory}/storage/framework"))->toBe(['.', '..', basename($marker)]);
+})->with(['a file', 'a link to a directory of this user']);
+
+it('does not take the directory of another user for its marker', function (): void {
+    // The root directory belongs to root, and no test can make one for somebody else.
+    $isOwn = new ReflectionMethod(FaultLog::class, 'isOwn');
+
+    expect($isOwn->invoke(new FaultLog($this->spool), '/'))->toBeFalse()
+        ->and($isOwn->invoke(new FaultLog($this->spool), $this->directory))->toBeTrue();
+})->skip(fn (): bool => posix_getuid() === 0, 'The root directory is that of root.');
 
 it('deletes nothing but empty markers', function (): void {
     mkdir("{$this->directory}/victim");
@@ -143,7 +171,7 @@ it('logs only the class of a fault that php raises in the package', function ():
  */
 function faultMarker(string $spool, string $minute): string
 {
-    return sys_get_temp_dir().'/laradar-beacon-'.hash('xxh128', $spool)."-{$minute}";
+    return sys_get_temp_dir().'/laradar-beacon-'.hash('xxh128', $spool).'-'.posix_geteuid()."-{$minute}";
 }
 
 /**

@@ -85,10 +85,20 @@ beacon worker write "$spool" 077 1 4 || fail "$check"
 [ "$(chunks)" -eq 1 ] || fail "$check"
 pass "$check"
 
-check='only the first of two users logs a problem in the same minute'
+check='each user logs a problem once in the same minute, whatever the other has done'
 now="$(date +%s)"
-[ -n "$(beacon web log "$spool" "$now")" ] || fail "$check"
-[ -z "$(beacon worker log "$spool" "$now")" ] || fail "$check"
+for user in web worker; do
+    [ -n "$(beacon "$user" log "$spool" "$now")" ] || fail "$check"
+    [ -z "$(beacon "$user" log "$spool" "$now")" ] || fail "$check"
+done
+pass "$check"
+
+check='a user outside the group cannot look into the spool'
+useradd stranger
+[ "$(stat --format=%a "$spool")" = 2770 ] || fail "$check"
+if as stranger ls "$spool" 2>/dev/null; then
+    fail "$check"
+fi
 pass "$check"
 
 check='nothing is written to a disk with less than 1 GB free'
